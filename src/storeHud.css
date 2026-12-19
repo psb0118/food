@@ -301,3 +301,47 @@
     min-height: 68px;
   }
 }
+
+/* Inventory summary */
+.ingredient-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+  padding: 13px 15px;
+  border: 1px solid #c9dfd0;
+  border-radius: 12px;
+  background: linear-gradient(110deg, #eaf5ef 0%, #f7f6e9 100%);
+}
+.ingredient-summary-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ingredient-summary-copy strong {
+  color: #315b4d;
+  font-size: 13px;
+}
+.ingredient-summary-copy small {
+  color: #65766d;
+  font-size: 11px;
+}
+.ingredient-summary-total {
+  color: #244c40;
+  font-size: clamp(15px, 2vw, 19px);
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 480px) {
+  .ingredient-summary {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .ingredient-summary-total {
+    text-align: left;
+  }
+}
+

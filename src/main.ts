@@ -554,7 +554,29 @@ function renderMenus(store: BusinessState): string {
 }
 
 function renderIngredients(store: BusinessState): string {
-  return INGREDIENTS.map((definition) => {
+  const stockByUnit = new Map<string, number>();
+  let stockedIngredientCount = 0;
+
+  for (const definition of INGREDIENTS) {
+    const quantity = store.ingredients.find((item) => item.id === definition.id)?.quantity ?? 0;
+    const unit = getModuleIngredientUnit(store.businessType, definition.id);
+    stockByUnit.set(unit, (stockByUnit.get(unit) ?? 0) + quantity);
+    if (quantity > 0) stockedIngredientCount += 1;
+  }
+
+  const stockSummary = Array.from(stockByUnit.entries())
+    .map(([unit, quantity]) => `${quantity.toLocaleString("ko-KR")}${unit}`)
+    .join(" · ");
+
+  return `
+    <div class="ingredient-summary" aria-label="전체 재고 요약">
+      <div class="ingredient-summary-copy">
+        <strong>전체 보유 재고</strong>
+        <small>단위별 합계 · 재고 있는 재료 ${stockedIngredientCount}종 / ${INGREDIENTS.length}종</small>
+      </div>
+      <strong class="ingredient-summary-total">${stockSummary}</strong>
+    </div>
+  ` + INGREDIENTS.map((definition) => {
     const displayName = getModuleIngredientName(store.businessType, definition.id);
     const displayUnit = getModuleIngredientUnit(store.businessType, definition.id);
     const stock = store.ingredients.find((item) => item.id === definition.id)?.quantity ?? 0;
