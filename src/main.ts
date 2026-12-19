@@ -2436,7 +2436,7 @@ document.addEventListener("click", (event) => {
 
 function applyInitialLocation(): void {
   const rawId = window.location.hash.replace(/^#/, "");
-  showScreen(resolveInitialScreen(window.location.hash));
+  showScreen(window.location.hash ? resolveInitialScreen(window.location.hash) : "store");
   if (!rawId) return;
   const target = document.getElementById(rawId);
   if (!target) return;
