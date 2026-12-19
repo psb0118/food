@@ -1,0 +1,347 @@
+/* ---------- STORE HUD: colorful tycoon presentation ---------- */
+.game-screen {
+  width: 100%;
+  max-width: none;
+  grid-template-columns: minmax(0, 1.78fr) minmax(290px, 0.72fr);
+  gap: clamp(12px, 1.5vw, 22px);
+  min-height: calc(100dvh - 190px);
+  align-items: stretch;
+}
+
+.game-screen #sceneSection {
+  position: relative;
+  border: 1px solid rgba(32, 35, 58, 0.18);
+  border-radius: 18px;
+  background: linear-gradient(145deg, #fffaf0 0%, #f0e4d1 100%);
+  box-shadow: 0 12px 32px rgba(57, 43, 31, 0.14), 0 2px 0 rgba(255,255,255,.9) inset;
+}
+
+.game-screen .scene-heading {
+  padding: 14px 18px;
+  background: linear-gradient(105deg, #fff5df 0%, #f8dfb9 55%, #f2d1a7 100%);
+  border-bottom: 1px solid rgba(104, 74, 56, .16);
+}
+
+.game-screen .scene-heading h2 {
+  color: #493426;
+  font-size: clamp(20px, 2vw, 26px);
+}
+
+.game-screen .scene-heading .eyebrow {
+  color: #8b4b27;
+  background: #f8d7a9;
+  border: 1px solid #e8bd84;
+}
+
+.game-screen .scene-caption {
+  color: #60432f;
+  background: rgba(255,255,255,.72);
+  border-color: rgba(104,74,56,.2);
+  border-radius: 999px;
+}
+
+.game-screen .scene-stage {
+  flex: 1 1 auto;
+  min-height: 320px;
+  padding: 10px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255,255,255,.9), transparent 65%),
+    linear-gradient(135deg, #e9d6b9, #b9c7b3 55%, #d8c5a6);
+}
+
+.game-screen .store-scene {
+  height: clamp(330px, calc(100dvh - 350px), 620px);
+  min-height: 320px;
+  border: 1px solid rgba(72, 54, 40, .22);
+  border-radius: 13px;
+  background:
+    radial-gradient(ellipse at 52% 38%, rgba(255, 220, 154, .42), transparent 55%),
+    linear-gradient(145deg, #d6c6ad, #9eae9f);
+  box-shadow: 0 8px 24px rgba(45, 39, 29, .2), inset 0 1px 0 rgba(255,255,255,.55);
+  isolation: isolate;
+}
+
+.game-screen .store-scene canvas {
+  filter: saturate(1.18) contrast(1.035) brightness(1.035);
+}
+
+.game-screen .scene-stage::after {
+  content: "";
+  position: absolute;
+  inset: 10px;
+  z-index: 1;
+  border-radius: 13px;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255,244,218,.14), transparent 25%, transparent 78%, rgba(51,39,28,.12)),
+    radial-gradient(ellipse at center, transparent 52%, rgba(49,38,27,.13) 100%);
+}
+
+.game-screen .scene-overlay {
+  z-index: 2;
+  top: 20px;
+  left: 20px;
+  right: 20px;
+}
+
+.game-screen .scene-status,
+.game-screen .scene-store-badge {
+  min-height: 29px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  box-shadow: 0 3px 10px rgba(30, 27, 23, .16);
+  backdrop-filter: blur(8px);
+}
+
+.game-screen .scene-status {
+  background: rgba(255, 252, 243, .92);
+  border-color: rgba(255,255,255,.85);
+}
+
+.game-screen .scene-store-badge {
+  background: rgba(42, 49, 58, .86);
+  border-color: rgba(255,255,255,.28);
+}
+
+.game-screen .scene-foot {
+  padding: 11px 16px;
+  background: linear-gradient(90deg, #fff8e9, #f1e3cd);
+  color: #604b38;
+  border-top: 1px solid rgba(104,74,56,.12);
+}
+
+.game-screen .scene-foot span:last-child {
+  color: #69451f;
+  background: #ffe3a0;
+  border-color: #e8bd64;
+  border-radius: 999px;
+}
+
+.store-hud-side {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+  align-content: stretch;
+  min-width: 0;
+}
+
+.store-hud-side .panel {
+  position: relative;
+  overflow: hidden;
+  padding: 0 15px 15px;
+  border: 1px solid rgba(44, 48, 68, .16);
+  border-radius: 15px;
+  background: linear-gradient(155deg, #fffefa 0%, #f6f0e5 100%);
+  box-shadow: 0 7px 20px rgba(51, 43, 34, .09);
+}
+
+.store-hud-side .brand-panel {
+  border-top: 4px solid #e7a443;
+}
+
+.store-hud-side .store-shortcuts {
+  border-top: 4px solid #6d9f91;
+  align-self: stretch;
+}
+
+.store-hud-side .section-heading {
+  padding: 12px 0 10px;
+  margin-bottom: 10px;
+  border-bottom-color: rgba(73, 65, 52, .12);
+}
+
+.store-hud-side .section-heading h2 {
+  margin: 0;
+  color: #44382d;
+  font-size: 18px;
+}
+
+.store-hud-side .section-heading .eyebrow {
+  color: #8a552b;
+  background: #f8e8ce;
+}
+
+.store-hud-side .brand-summary > div {
+  padding: 10px 8px;
+  border: 1px solid rgba(104, 74, 56, .12);
+  border-radius: 10px;
+  background: rgba(255,255,255,.72);
+}
+
+.store-hud-side .brand-summary > div:nth-child(1) {
+  background: #fff1d4;
+  border-color: #f0d39b;
+}
+
+.store-hud-side .brand-summary > div:nth-child(2) {
+  background: #eaf3ed;
+  border-color: #c9dfd0;
+}
+
+.store-hud-side .brand-summary > div:nth-child(3) {
+  background: #edf0fa;
+  border-color: #d4d9ec;
+}
+
+.store-hud-side .grade-progress {
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e6dfd2;
+}
+
+.store-hud-side .grade-progress span {
+  border-radius: inherit;
+  background: linear-gradient(90deg, #e9a43e, #f3cf68 55%, #78aa8e);
+}
+
+.store-hud-side .grade-list {
+  max-height: 112px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.store-shortcut-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.store-shortcut {
+  position: relative;
+  min-height: 76px;
+  align-content: center;
+  gap: 5px;
+  padding: 11px 12px 11px 42px;
+  border: 1px solid rgba(44,48,68,.12);
+  border-radius: 11px;
+  background: #f3f0e8;
+  box-shadow: 0 2px 0 rgba(48,43,35,.08);
+  transition: transform .14s ease, box-shadow .14s ease, filter .14s ease;
+}
+
+.store-shortcut::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  transform: translateY(-50%);
+  border-radius: 7px;
+  background: var(--shortcut-color, #789b8d);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.45);
+}
+
+.store-shortcut:nth-child(1) { --shortcut-color: #e99a42; background: #fff2df; }
+.store-shortcut:nth-child(2) { --shortcut-color: #4f9d88; background: #eaf5ef; }
+.store-shortcut:nth-child(3) { --shortcut-color: #568bc4; background: #edf3fb; }
+.store-shortcut:nth-child(4) { --shortcut-color: #8b78bb; background: #f1edfa; }
+.store-shortcut:nth-child(5) { --shortcut-color: #d47b62; background: #fbefea; }
+
+.store-shortcut strong {
+  color: #3e3b36;
+  font-size: 12.5px;
+}
+
+.store-shortcut small {
+  color: #777064;
+}
+
+.store-shortcut:hover {
+  transform: translateY(-2px);
+  filter: saturate(1.08);
+  box-shadow: 0 5px 12px rgba(53,45,35,.12);
+  border-color: rgba(62,59,54,.22);
+}
+
+.store-tabs.game-store-tabs {
+  margin-bottom: 0;
+}
+
+@media (min-width: 1100px) and (min-height: 700px) {
+  .game-screen {
+    min-height: calc(100dvh - 170px);
+  }
+  .game-screen .store-scene {
+    height: clamp(390px, calc(100dvh - 330px), 660px);
+  }
+}
+
+@media (max-width: 900px) {
+  .game-screen {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .game-screen .store-scene {
+    height: clamp(300px, 58vw, 470px);
+  }
+  .store-hud-side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto;
+  }
+}
+
+@media (max-width: 600px) {
+  .game-screen .scene-stage {
+    padding: 6px;
+    min-height: 250px;
+  }
+  .game-screen .store-scene {
+    height: 300px;
+    min-height: 250px;
+  }
+  .game-screen .scene-overlay {
+    top: 13px;
+    left: 13px;
+    right: 13px;
+  }
+  .store-hud-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .store-shortcut {
+    min-height: 68px;
+  }
+}
+
+/* Inventory summary */
+.ingredient-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+  padding: 13px 15px;
+  border: 1px solid #c9dfd0;
+  border-radius: 12px;
+  background: linear-gradient(110deg, #eaf5ef 0%, #f7f6e9 100%);
+}
+.ingredient-summary-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ingredient-summary-copy strong {
+  color: #315b4d;
+  font-size: 13px;
+}
+.ingredient-summary-copy small {
+  color: #65766d;
+  font-size: 11px;
+}
+.ingredient-summary-total {
+  color: #244c40;
+  font-size: clamp(15px, 2vw, 19px);
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 480px) {
+  .ingredient-summary {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .ingredient-summary-total {
+    text-align: left;
+  }
+}
+

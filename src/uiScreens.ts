@@ -26,7 +26,7 @@ const TARGET_SCREENS: Record<string, ScreenId> = {
   goalSection: "goal",
   opsScreen: "ops",
   opsSection: "ops",
-  storeTabs: "ops",
+  storeTabs: "store",
   menuList: "ops",
   ingredientList: "ops",
   discountExpiring: "ops",
