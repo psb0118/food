@@ -285,6 +285,7 @@ app.innerHTML = `
       </section>
     </div>
     <div class="screen screen-store game-screen" id="storeScreen" data-screen="store" hidden>
+      <div id="storeTabs" class="store-tabs game-store-tabs" role="tablist" aria-label="운영 매장 선택"></div>
       <section class="scene-card" id="sceneSection">
         <div class="scene-heading"><div>${eyebrow("매장 풍경")}<h2 id="sceneTitle">우리 식당</h2></div><span class="scene-caption" id="businessTypeCaption">나의 첫 번째 매장</span></div>
         <div class="scene-stage">
@@ -364,7 +365,6 @@ app.innerHTML = `
     </div>
     <div class="screen screen-ops" id="opsScreen" data-screen="ops" hidden>
       <section class="panel" id="opsSection">
-        <div id="storeTabs" class="store-tabs" role="tablist" aria-label="운영 매장 선택"></div>
         <div class="quick-settings" id="quickSettings">
           <div class="quick-copy"><strong>어제 설정 다시 쓰기</strong><small id="yesterdaySettingsHint">하루 영업을 마치면 그날 설정이 저장돼요.</small></div>
           <button id="repeatYesterday" type="button" class="buy-button" disabled>어제 설정 그대로</button>
