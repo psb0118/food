@@ -12,6 +12,8 @@ describe("screen navigation", () => {
   });
 
   it("maps checklist, recovery, and panel targets to the screen that holds them", () => {
+    expect(getScreenForTargetId("storeTabs")).toBe("store");
+    expect(resolveInitialScreen("#storeTabs")).toBe("store");
     expect(getScreenForTargetId("menuList")).toBe("ops");
     expect(getScreenForTargetId("ingredientList")).toBe("ops");
     expect(getScreenForTargetId("discountExpiring")).toBe("ops");
