@@ -251,8 +251,7 @@ export interface AutoOrderPreset {
   id: AutoOrderPresetId;
   name: string;
   description: string;
-  reorderShare: number;
-  orderShare: number;
+  safetyDays: number;
 }
 
 export interface MenuDraft {
@@ -606,8 +605,8 @@ export interface GoalProgress {
 export const ECONOMY = {
   startingCash: 18_000,
   startingStaff: 2,
-  baseCustomers: 58,
-  customersPerStaff: 30,
+  baseCustomers: 70,
+  customersPerStaff: 36,
   wagePerStaff: 115,
   dailyRent: 180,
   dailyUtilities: 55,
@@ -706,9 +705,9 @@ export const EXPIRY_POLICY = {
 } as const;
 
 export const KITCHEN_EQUIPMENT: readonly KitchenEquipment[] = [
-  { level: 1, name: "기본 주방", capacityMinutes: 900, upgradeCost: 0 },
-  { level: 2, name: "강화 주방", capacityMinutes: 1_260, upgradeCost: 1_200 },
-  { level: 3, name: "자동화 주방", capacityMinutes: 1_800, upgradeCost: 2_500 },
+  { level: 1, name: "기본 주방", capacityMinutes: 1_080, upgradeCost: 0 },
+  { level: 2, name: "강화 주방", capacityMinutes: 1_440, upgradeCost: 1_200 },
+  { level: 3, name: "자동화 주방", capacityMinutes: 1_980, upgradeCost: 2_500 },
 ] as const;
 
 export const SEAT_UPGRADES: readonly SeatUpgrade[] = [
@@ -718,7 +717,7 @@ export const SEAT_UPGRADES: readonly SeatUpgrade[] = [
 ] as const;
 
 export const SEAT_POLICY = {
-  turnsPerDay: 5,
+  turnsPerDay: 6,
 } as const;
 
 export const INTERIOR_UPGRADES: readonly InteriorUpgrade[] = [
@@ -967,7 +966,7 @@ export const COOKING = {
 } as const;
 
 export const STAFF_ROLES: readonly StaffRoleDefinition[] = [
-  { id: "service", name: "홀", baseWage: 115, hiringCost: 250, capacityPerDay: 30, minWage: 80, maxWage: 200 },
+  { id: "service", name: "홀", baseWage: 115, hiringCost: 250, capacityPerDay: 36, minWage: 80, maxWage: 200 },
   { id: "kitchen", name: "주방", baseWage: 130, hiringCost: 300, capacityPerDay: 300, minWage: 90, maxWage: 220 },
 ] as const;
 
@@ -1052,9 +1051,9 @@ export const DISTRICT_POLICY = {
 // 금액 단위는 천 원이다. 예: 18,000은 1,800만 원.
 export const INGREDIENTS: readonly IngredientDefinition[] = [
   { id: "rice", name: "쌀", unit: "인분", unitCost: 1.2, startingStock: 100, capacity: 200, shelfLifeDays: 30, supplierId: "rice-mill" },
-  { id: "pork", name: "돼지고기", unit: "인분", unitCost: 2.1, startingStock: 35, capacity: 120, shelfLifeDays: 3, supplierId: "butcher" },
-  { id: "vegetables", name: "채소", unit: "인분", unitCost: 0.8, startingStock: 70, capacity: 160, shelfLifeDays: 5, supplierId: "farm" },
-  { id: "tofu", name: "두부", unit: "인분", unitCost: 1.0, startingStock: 35, capacity: 120, shelfLifeDays: 7, supplierId: "tofu-maker" },
+  { id: "pork", name: "돼지고기", unit: "인분", unitCost: 2.1, startingStock: 150, capacity: 200, shelfLifeDays: 5, supplierId: "butcher" },
+  { id: "vegetables", name: "채소", unit: "인분", unitCost: 0.8, startingStock: 140, capacity: 240, shelfLifeDays: 6, supplierId: "farm" },
+  { id: "tofu", name: "두부", unit: "인분", unitCost: 1.0, startingStock: 90, capacity: 150, shelfLifeDays: 10, supplierId: "tofu-maker" },
 ] as const;
 
 export const SUPPLIERS: readonly SupplierDefinition[] = [
@@ -1606,7 +1605,8 @@ export function calculateSupplierPriceMultiplier(
 function calculateDelayDays(reliability: number, supplierIndex: number, day: number): number {
   const risk = clamp((100 - reliability) / 100, 0, 1);
   const roll = pseudoRandom((day + 1) * 37.13 + supplierIndex * 11.71);
-  if (roll < risk * 0.35) return 2;
+  // 신뢰도가 75% 미만으로 떨어진 공급업체만 이틀 지연이 생길 수 있다.
+  if (reliability < 75 && roll < risk * 0.35) return 2;
   if (roll < risk * 1.3) return 1;
   return 0;
 }
@@ -2278,30 +2278,30 @@ export const AUTO_ORDER_PRESETS: readonly AutoOrderPreset[] = [
   {
     id: "frugal",
     name: "절약형",
-    description: "재고가 10% 남으면 20%를 주문해요.",
-    reorderShare: 0.1,
-    orderShare: 0.2,
+    description: "배송 기간에 맞춰 필요한 만큼만 발주해 재고 부담을 줄여요.",
+    safetyDays: 0.5,
   },
   {
     id: "balanced",
     name: "표준형",
-    description: "재고가 25% 남으면 40%를 주문해요.",
-    reorderShare: 0.25,
-    orderShare: 0.4,
+    description: "하루 필요량과 배송 기간을 함께 계산해 알맞게 발주해요.",
+    safetyDays: 1,
   },
   {
     id: "generous",
     name: "넉넉형",
-    description: "재고가 40% 남으면 60%를 주문해요.",
-    reorderShare: 0.4,
-    orderShare: 0.6,
+    description: "배송이 늦어질 때를 대비해 여유 있게 미리 발주해요.",
+    safetyDays: 2,
   },
 ];
 
 function getCapacityLimitedDemand(state: BusinessState): number {
   const wanted = estimateCustomerDemand(state);
   if (wanted <= 0) return 0;
-  return Math.max(0, Math.min(wanted, getServiceCapacity(state), getSeatCapacity(state)));
+  const averageCookMinutes = getAverageCookMinutes(state);
+  const kitchenServings =
+    averageCookMinutes > 0 ? Math.floor(getKitchenCapacity(state) / averageCookMinutes) : 0;
+  return Math.max(0, Math.min(wanted, getServiceCapacity(state), getSeatCapacity(state), kitchenServings));
 }
 
 function getExpectedDailyUsage(state: BusinessState): Map<IngredientId, number> {
@@ -2332,29 +2332,35 @@ export function getRecommendedOrders(state: BusinessState): RecommendedOrder[] {
   for (const definition of INGREDIENTS) {
     const expected = usage.get(definition.id) ?? 0;
     if (expected <= 0) continue;
-    const dailyNeed = Math.max(1, Math.ceil(expected));
+    const dailyNeed = Math.max(1, expected);
     const deliveryDays = getSupplierDeliveryDays(state, definition);
-    const coverageDays = Math.min(deliveryDays + 1, Math.max(1, definition.shelfLifeDays));
-    const target = dailyNeed * coverageDays;
+    const supplierState = state.suppliers.find((item) => item.supplierId === definition.supplierId);
+    const supplier = SUPPLIERS.find((item) => item.id === definition.supplierId);
+    const reliability = supplierState?.reliability ?? supplier?.reliability ?? 100;
+    const delayBufferDays = reliability < 75 ? 2 : reliability < 90 ? 1 : 0;
+    const leadDays = deliveryDays + delayBufferDays;
+    const coverageDays = Math.min(definition.shelfLifeDays, leadDays + 1);
     const currentStock = getStock(state, definition.id);
     const incoming = state.supplierOrders
       .filter((order) => order.ingredientId === definition.id && order.status === "pending")
       .reduce((sum, order) => sum + order.quantity, 0);
     const capacity = getIngredientCapacity(state, definition);
     const freeCapacity = Math.max(0, capacity - currentStock - incoming);
-    const shortfall = Math.max(0, target - currentStock - incoming);
+    // 현재 재고는 배송 기간 동안 먼저 소비된다. 도착 시점의 남은 재고를 빼고
+    // 배송 지연을 감안한 소비기한 안의 목표 재고만 주문한다.
+    const stockAtArrival = Math.max(0, currentStock - dailyNeed * leadDays);
+    const targetAtArrival = dailyNeed * coverageDays;
+    const shortfall = Math.max(0, targetAtArrival - stockAtArrival - incoming);
     if (shortfall <= 0 || freeCapacity <= 0) continue;
     const quantity = Math.min(freeCapacity, Math.ceil(shortfall / 5) * 5);
     if (quantity <= 0) continue;
-    const supplierState = state.suppliers.find((item) => item.supplierId === definition.supplierId);
-    const supplier = SUPPLIERS.find((item) => item.id === definition.supplierId);
     const listedPrice = supplierState?.unitPrice ?? supplier?.unitPrice ?? 0;
     const unitPrice = Math.round(listedPrice * (1 - getPurchaseDiscount(state)) * 100) / 100;
     recommended.push({
       ingredientId: definition.id,
       quantity,
       estimatedCost: Math.round(quantity * unitPrice * 100) / 100,
-      dailyNeed,
+      dailyNeed: Math.ceil(dailyNeed),
       currentStock,
       incoming,
     });
@@ -2410,6 +2416,7 @@ function getPresetRuleMap(
   for (const menu of state.menus) {
     for (const part of menu.recipe) used.add(part.ingredientId);
   }
+  const usage = getExpectedDailyUsage(state);
   const rules = new Map<IngredientId, AutoOrderRule>();
   for (const definition of INGREDIENTS) {
     if (!used.has(definition.id)) {
@@ -2421,13 +2428,21 @@ function getPresetRuleMap(
       });
       continue;
     }
+    // 하루 예상 소비량과 배송 지연, 소비기한 안의 여유 일수를 기준으로 발주점과 목표 재고를 정한다.
+    const expected = Math.max(1, usage.get(definition.id) ?? 0);
+    const supplierReliability = state.suppliers.find(
+      (item) => item.supplierId === definition.supplierId,
+    )?.reliability;
+    const delayBufferDays =
+      (supplierReliability ?? 100) < 75 ? 2 : (supplierReliability ?? 100) < 90 ? 1 : 0;
+    const leadDays = getSupplierDeliveryDays(state, definition) + delayBufferDays + preset.safetyDays;
     const reorderPoint = clamp(
-      Math.max(5, Math.ceil((definition.capacity * preset.reorderShare) / 5) * 5),
+      Math.max(5, Math.ceil((expected * leadDays) / 5) * 5),
       1,
       definition.capacity,
     );
     const orderQuantity = clamp(
-      Math.max(5, Math.ceil((definition.capacity * preset.orderShare) / 5) * 5),
+      Math.max(5, Math.ceil((expected * (leadDays + 1)) / 5) * 5),
       1,
       definition.capacity,
     );
@@ -3750,12 +3765,125 @@ function allocateDemand(state: BusinessState, totalDemand: number): Map<string, 
     return { id: menu.id, fraction: exact - base };
   });
   const remainder = totalDemand - [...allocations.values()].reduce((sum, value) => sum + value, 0);
-  fractions.sort((a, b) => b.fraction - a.fraction);
+  fractions.sort((a, b) => b.fraction - a.fraction || a.id.localeCompare(b.id));
   for (let i = 0; i < remainder; i += 1) {
     const item = fractions[i % fractions.length];
     allocations.set(item.id, (allocations.get(item.id) ?? 0) + 1);
   }
   return allocations;
+}
+
+function getMenuStockLimit(batches: readonly IngredientBatch[], menu: MenuItem): number {
+  return menu.recipe.reduce((limit, requirement) => {
+    const stock = getBatchStock(batches, requirement.ingredientId);
+    return Math.min(limit, Math.floor(stock / requirement.quantity));
+  }, Number.MAX_SAFE_INTEGER);
+}
+
+function allocateFairServings(
+  menus: readonly MenuItem[],
+  desiredByMenu: ReadonlyMap<string, number>,
+  batches: readonly IngredientBatch[],
+  servingLimit: number,
+  kitchenMinutesLimit: number,
+): Map<string, number> {
+  const desired = menus.map((menu) => Math.max(0, Math.floor(desiredByMenu.get(menu.id) ?? 0)));
+  const allocation = menus.map((menu, index) =>
+    Math.min(desired[index] ?? 0, getMenuStockLimit(batches, menu)),
+  );
+  const maxServings = Math.max(0, servingLimit);
+  const maxMinutes = Math.max(0, kitchenMinutesLimit);
+  for (let iteration = 0; iteration < 24; iteration += 1) {
+    let changed = false;
+    for (const definition of INGREDIENTS) {
+      const usage = menus.reduce((sum, menu, index) => {
+        const requirement = menu.recipe.find((part) => part.ingredientId === definition.id);
+        return sum + (allocation[index] ?? 0) * (requirement?.quantity ?? 0);
+      }, 0);
+      const stock = getBatchStock(batches, definition.id);
+      if (usage > stock + 1e-9) {
+        const factor = stock / usage;
+        menus.forEach((menu, index) => {
+          if (menu.recipe.some((part) => part.ingredientId === definition.id)) {
+            allocation[index] = (allocation[index] ?? 0) * factor;
+          }
+        });
+        changed = true;
+      }
+    }
+    const total = allocation.reduce((sum, value) => sum + value, 0);
+    if (total > maxServings + 1e-9) {
+      const factor = maxServings / total;
+      for (let index = 0; index < allocation.length; index += 1) {
+        allocation[index] = (allocation[index] ?? 0) * factor;
+      }
+      changed = true;
+    }
+    const minutes = menus.reduce(
+      (sum, menu, index) => sum + (allocation[index] ?? 0) * menu.cookMinutes,
+      0,
+    );
+    if (minutes > maxMinutes + 1e-9) {
+      const factor = maxMinutes / minutes;
+      for (let index = 0; index < allocation.length; index += 1) {
+        allocation[index] = (allocation[index] ?? 0) * factor;
+      }
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  const sold = allocation.map((value, index) =>
+    Math.min(desired[index] ?? 0, Math.floor(value + 1e-9)),
+  );
+  const remaining = new Map<IngredientId, number>();
+  for (const definition of INGREDIENTS) {
+    remaining.set(definition.id, getBatchStock(batches, definition.id));
+  }
+  let usedServings = sold.reduce((sum, value) => sum + value, 0);
+  let usedMinutes = menus.reduce(
+    (sum, menu, index) => sum + (sold[index] ?? 0) * menu.cookMinutes,
+    0,
+  );
+  menus.forEach((menu, index) => {
+    for (const requirement of menu.recipe) {
+      remaining.set(
+        requirement.ingredientId,
+        (remaining.get(requirement.ingredientId) ?? 0) - (sold[index] ?? 0) * requirement.quantity,
+      );
+    }
+  });
+  const remainderOrder = menus
+    .map((menu, index) => ({
+      menu,
+      index,
+      fraction: (allocation[index] ?? 0) - (sold[index] ?? 0),
+    }))
+    .sort((a, b) => b.fraction - a.fraction || a.menu.id.localeCompare(b.menu.id));
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (const item of remainderOrder) {
+      const { menu, index } = item;
+      if ((sold[index] ?? 0) >= (desired[index] ?? 0)) continue;
+      if (usedServings + 1 > maxServings + 1e-9) continue;
+      if (usedMinutes + menu.cookMinutes > maxMinutes + 1e-9) continue;
+      const canMake = menu.recipe.every(
+        (requirement) => (remaining.get(requirement.ingredientId) ?? 0) + 1e-9 >= requirement.quantity,
+      );
+      if (!canMake) continue;
+      sold[index] = (sold[index] ?? 0) + 1;
+      usedServings += 1;
+      usedMinutes += menu.cookMinutes;
+      for (const requirement of menu.recipe) {
+        remaining.set(
+          requirement.ingredientId,
+          (remaining.get(requirement.ingredientId) ?? 0) - requirement.quantity,
+        );
+      }
+      progressed = true;
+    }
+  }
+  return new Map(menus.map((menu, index) => [menu.id, sold[index] ?? 0]));
 }
 
 function runSingleBusinessDay(state: BusinessState): BusinessState {
@@ -3816,6 +3944,7 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
     }
   }
   const autoOrders: AutoOrderRecord[] = [];
+  const plannedUsage = getExpectedDailyUsage(workingState);
   for (const rule of workingState.autoOrderRules) {
     if (!rule.enabled) continue;
     const stock = getStock(workingState, rule.ingredientId);
@@ -3823,7 +3952,15 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
       .filter((order) => order.ingredientId === rule.ingredientId && order.status === "pending")
       .reduce((sum, order) => sum + order.quantity, 0);
     if (stock + incoming > rule.reorderPoint) continue;
-    const placed = placeSupplierOrder(workingState, rule.ingredientId, rule.orderQuantity);
+    const expected = plannedUsage.get(rule.ingredientId) ?? 0;
+    let quantity = rule.orderQuantity;
+    if (expected > 0) {
+      const definition = getIngredientDefinition(rule.ingredientId);
+      const capacity = getIngredientCapacity(workingState, definition);
+      const target = Math.min(capacity, Math.ceil((rule.reorderPoint + expected) / 5) * 5);
+      quantity = Math.max(1, Math.ceil(target - stock - incoming));
+    }
+    const placed = placeSupplierOrder(workingState, rule.ingredientId, quantity);
     if (!placed.order) continue;
     workingState = placed.state;
     const supplier = SUPPLIERS.find((item) => item.id === placed.order!.supplierId);
@@ -3842,7 +3979,7 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
   const waitMinutes = estimateWaitMinutes(workingState, customersWanted);
   const serviceScore = getServiceScore(workingState);
   const demandByMenu = allocateDemand(workingState, customersWanted);
-  const menuSales: MenuSale[] = state.menus.map((menu) => ({
+  const menuSales: MenuSale[] = workingState.menus.map((menu) => ({
     menuId: menu.id,
     menuName: menu.name,
     wanted: demandByMenu.get(menu.id) ?? 0,
@@ -3855,18 +3992,12 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
   const kitchenMinutesCapacity = getKitchenCapacity(workingState);
   let remainingCookMinutes = kitchenMinutesCapacity;
   let kitchenMinutesUsed = 0;
-  let kitchenLimited = false;
   let remainingCapacity = Math.min(getServiceCapacity(workingState), getSeatCapacity(workingState));
   let revenue = 0;
   let ingredientCost = 0;
   let customersServed = 0;
   let discountAmount = 0;
   let adjustedSales = 0;
-  const maxServingsFromStock = (menu: MenuItem): number =>
-    menu.recipe.reduce((limit, requirement) => {
-      const stock = getBatchStock(freshBatches, requirement.ingredientId);
-      return Math.min(limit, Math.floor(stock / requirement.quantity));
-    }, Number.MAX_SAFE_INTEGER);
   const recordSale = (menu: MenuItem, sale: MenuSale, quantity: number): void => {
     if (quantity <= 0) return;
     let menuCost = 0;
@@ -3891,27 +4022,44 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
     kitchenMinutesUsed += cookTime;
   };
 
-  state.menus.forEach((menu, index) => {
-    const sale = menuSales[index];
-    const beforeKitchen = Math.max(0, Math.min(sale.wanted, remainingCapacity, maxServingsFromStock(menu)));
-    const sold = Math.max(0, Math.min(beforeKitchen, Math.floor(remainingCookMinutes / menu.cookMinutes)));
-    if (sold < beforeKitchen) kitchenLimited = true;
-    recordSale(menu, sale, sold);
+  const desiredByMenu = new Map(menuSales.map((sale) => [sale.menuId, sale.wanted]));
+  const soldByMenu = allocateFairServings(
+    workingState.menus,
+    desiredByMenu,
+    freshBatches,
+    remainingCapacity,
+    remainingCookMinutes,
+  );
+  workingState.menus.forEach((menu, index) => {
+    recordSale(menu, menuSales[index], soldByMenu.get(menu.id) ?? 0);
   });
 
   if ((state.emergencyMenuAdjust || autoActive) && remainingCapacity > 0) {
-    let unmetDemand = menuSales.reduce((sum, sale) => sum + Math.max(0, sale.wanted - sale.sold), 0);
-    state.menus.forEach((menu, index) => {
-      if (remainingCapacity <= 0 || unmetDemand <= 0) return;
-      const beforeKitchen = Math.min(unmetDemand, remainingCapacity, maxServingsFromStock(menu));
-      const extra = Math.max(0, Math.min(beforeKitchen, Math.floor(remainingCookMinutes / menu.cookMinutes)));
-      if (extra < beforeKitchen) kitchenLimited = true;
-      if (extra <= 0) return;
-      recordSale(menu, menuSales[index], extra);
-      adjustedSales += extra;
-      unmetDemand -= extra;
-    });
+    const unmetDemand = menuSales.reduce((sum, sale) => sum + Math.max(0, sale.wanted - sale.sold), 0);
+    if (unmetDemand > 0) {
+      const desiredExtra = new Map(
+        workingState.menus
+          .filter((menu) => getMenuStockLimit(freshBatches, menu) > 0)
+          .map((menu) => [menu.id, unmetDemand]),
+      );
+      const extraByMenu = allocateFairServings(
+        workingState.menus,
+        desiredExtra,
+        freshBatches,
+        remainingCapacity,
+        remainingCookMinutes,
+      );
+      workingState.menus.forEach((menu, index) => {
+        const extra = extraByMenu.get(menu.id) ?? 0;
+        if (extra <= 0) return;
+        recordSale(menu, menuSales[index], extra);
+        adjustedSales += extra;
+      });
+    }
   }
+  const totalWanted = menuSales.reduce((sum, sale) => sum + sale.wanted, 0);
+  const kitchenLimited =
+    customersServed < totalWanted && kitchenMinutesUsed >= kitchenMinutesCapacity - 1e-6;
 
   const baseWages =
     state.employees.reduce((sum, employee) => sum + employee.dailyWage, 0) +
@@ -4047,7 +4195,7 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
     ? Math.round(state.finance.loan.principal * getDailyInterestRateForMacro(state.macro) * 100) / 100
     : 0;
   const taxableProfit = operatingProfit - interestExpense;
-  const tax = Math.max(0, taxableProfit * ECONOMY.taxRate);
+  const tax = Math.round(Math.max(0, taxableProfit * ECONOMY.taxRate) * 100) / 100;
   const netProfit = operatingProfit - interestExpense - tax;
   const operatingCashFlow =
     revenue -

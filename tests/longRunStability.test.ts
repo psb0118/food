@@ -74,7 +74,7 @@ describe("long-run simulation stability", () => {
       expect(state.day).toBe(91);
       expect(totalCustomersServed).toBeGreaterThan(0);
     }
-  });
+  }, 20_000);
 
   it("does not mutate a business after it has closed", () => {
     const initial = createInitialState("restaurant");

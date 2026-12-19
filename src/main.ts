@@ -1406,7 +1406,7 @@ function renderQuickControls(store: BusinessState): void {
     (preset) => `
       <button type="button" class="preset-button ${activePreset === preset.id ? "active" : ""}" data-auto-preset="${preset.id}" aria-pressed="${activePreset === preset.id}" title="${escapeHtml(preset.description)}">
         <strong>${escapeHtml(preset.name)}</strong>
-        <small>${Math.round(preset.reorderShare * 100)}% / ${Math.round(preset.orderShare * 100)}%</small>
+        <small>여유 ${preset.safetyDays}일</small>
       </button>
     `,
   ).join("");

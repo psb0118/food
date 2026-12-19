@@ -3,6 +3,7 @@ import {
   ACQUISITION_POLICY,
   ACQUISITION_TARGETS,
   acquireCompany,
+  applyAutoOrderPreset,
   BUSINESS_TYPES,
   buyIngredient,
   calculateCookMinutes,
@@ -52,6 +53,7 @@ import {
   getModuleSupplierName,
   getNextStoreGrade,
   getPurchaseDiscount,
+  getRecommendedOrders,
   getRegionMarketForecast,
   getSeatCapacity,
   getSeatUpgrade,
@@ -79,6 +81,7 @@ import {
   MENU_DEVELOPMENT,
   moveDistrict,
   openSecondBranch,
+  placeRecommendedOrders,
   placeSupplierOrder,
   recruitFranchisee,
   removeMenu,
@@ -139,9 +142,10 @@ describe("restaurant menu and ingredient simulation", () => {
 
   it("buys ingredients without exceeding storage or cash", () => {
     const state = createInitialState();
-    const result = buyIngredient(state, "pork", 200);
-    expect(result.purchased).toBe(85);
-    expect(result.state.ingredients.find((item) => item.id === "pork")?.quantity).toBe(120);
+    const pork = INGREDIENTS.find((item) => item.id === "pork")!;
+    const result = buyIngredient(state, "pork", 500);
+    expect(result.purchased).toBe(pork.capacity - pork.startingStock);
+    expect(result.state.ingredients.find((item) => item.id === "pork")?.quantity).toBe(pork.capacity);
     expect(result.state.cash).toBeLessThan(state.cash);
 
     const poorState = { ...state, cash: 1 };
@@ -263,16 +267,18 @@ describe("restaurant menu and ingredient simulation", () => {
     };
 
     const next = runBusinessDay(state);
+    const sold = next.history[0].customersServed;
     expect(next.ingredientBatches.find((batch) => batch.id === "soon-rice")).toBeUndefined();
-    expect(next.ingredientBatches.find((batch) => batch.id === "later-rice")?.quantity).toBe(70);
+    expect(next.ingredientBatches.find((batch) => batch.id === "later-rice")?.quantity).toBe(105 - sold);
   });
 
   it("assigns a shelf-life date to newly purchased ingredients", () => {
     const state = createInitialState();
     const result = buyIngredient(state, "pork", 10);
     const batch = result.state.ingredientBatches.find((item) => item.id.startsWith("purchase-"));
+    const pork = INGREDIENTS.find((item) => item.id === "pork")!;
     expect(batch?.purchasedOn).toBe(state.day);
-    expect(batch?.expiresOn).toBe(state.day + 2);
+    expect(batch?.expiresOn).toBe(state.day + pork.shelfLifeDays - 1);
   });
 
   it("does not charge ingredient purchases twice in cash flow", () => {
@@ -290,9 +296,10 @@ describe("restaurant menu and ingredient simulation", () => {
 
   it("reserves storage and pays for supplier orders when they are placed", () => {
     const initial = createInitialState();
-    const first = placeSupplierOrder(initial, "pork", 100);
-    expect(first.order?.quantity).toBe(85);
-    expect(first.state.cash).toBeCloseTo(initial.cash - 85 * 2.1);
+    const pork = INGREDIENTS.find((item) => item.id === "pork")!;
+    const first = placeSupplierOrder(initial, "pork", 500);
+    expect(first.order?.quantity).toBe(pork.capacity - pork.startingStock);
+    expect(first.state.cash).toBeCloseTo(initial.cash - first.order!.quantity * 2.1);
     const second = placeSupplierOrder(first.state, "pork", 20);
     expect(second.order).toBeNull();
     expect(second.reason).toContain("창고 공간");
@@ -435,11 +442,12 @@ describe("menu development and auto ordering", () => {
         (rule) => rule.ingredientId === "pork",
       )?.reorderPoint,
     ).toBe(0);
+    const pork = INGREDIENTS.find((item) => item.id === "pork")!;
     expect(
       setAutoOrderRule(state, "pork", { reorderPoint: 999 }).autoOrderRules.find(
         (rule) => rule.ingredientId === "pork",
       )?.reorderPoint,
-    ).toBe(120);
+    ).toBe(pork.capacity);
   });
 
   it("places a prepaid auto order at day start when stock is at or below the reorder point", () => {
@@ -494,15 +502,22 @@ describe("menu development and auto ordering", () => {
       runBusinessDay(setAutoOrderRule(lowPork, "pork", { enabled: true, reorderPoint: 10 })).history[0].autoOrders,
     ).toHaveLength(0);
 
+    const porkCapacity = INGREDIENTS.find((item) => item.id === "pork")!.capacity;
     const nearFull = {
       ...noMenu,
       ingredientBatches: noMenu.ingredientBatches.map((batch) =>
-        batch.ingredientId === "pork" ? { ...batch, quantity: 115 } : batch,
+        batch.ingredientId === "pork" ? { ...batch, quantity: porkCapacity - 5 } : batch,
       ),
-      ingredients: noMenu.ingredients.map((item) => (item.id === "pork" ? { ...item, quantity: 115 } : item)),
+      ingredients: noMenu.ingredients.map((item) =>
+        item.id === "pork" ? { ...item, quantity: porkCapacity - 5 } : item,
+      ),
     };
     const clamped = runBusinessDay(
-      setAutoOrderRule(nearFull, "pork", { enabled: true, reorderPoint: 118, orderQuantity: 50 }),
+      setAutoOrderRule(nearFull, "pork", {
+        enabled: true,
+        reorderPoint: porkCapacity - 2,
+        orderQuantity: 50,
+      }),
     );
     expect(clamped.history[0].autoOrders[0]?.quantity).toBe(5);
 
@@ -592,7 +607,9 @@ describe("supplier prices, reliability, and delivery delays", () => {
       },
     ]);
     expect(delivered.suppliers.find((supplier) => supplier.supplierId === "tofu-maker")?.reliability).toBe(73);
-    expect(delivered.ingredients.find((item) => item.id === "tofu")?.quantity).toBe(55);
+    expect(delivered.ingredients.find((item) => item.id === "tofu")?.quantity).toBe(
+      INGREDIENTS.find((item) => item.id === "tofu")!.startingStock + 20,
+    );
   });
 
   it("can delay a shipment by two days when reliability is low", () => {
@@ -848,7 +865,7 @@ describe("cooking time and kitchen equipment throughput", () => {
     const initial = createInitialState();
     const levelOne = getKitchenEquipment(initial);
     expect(levelOne.level).toBe(1);
-    expect(levelOne.capacityMinutes).toBe(900);
+    expect(levelOne.capacityMinutes).toBe(1_080);
     const first = upgradeKitchen(initial);
     expect(first.upgraded).toBe(true);
     expect(first.state.kitchenLevel).toBe(2);
@@ -1347,7 +1364,8 @@ describe("manager hiring and automatic store operation", () => {
   it("applies expiring-menu discounts and emergency adjustment automatically", () => {
     const initial = createInitialState();
     const auto = setAutoManage(hireManager(initial).state, true).state;
-    const expiringDay: BusinessState = { ...auto, day: 2 };
+    const porkBatch = initial.ingredientBatches.find((batch) => batch.ingredientId === "pork")!;
+    const expiringDay: BusinessState = { ...auto, day: porkBatch.expiresOn - 1 };
     const discountReport = runBusinessDay(expiringDay).history[0];
     expect(discountReport.discountAmount).toBeGreaterThan(0);
     expect(discountReport.managerActions).toContain("임박 재료 할인");
@@ -1732,18 +1750,20 @@ describe("loans, interest, tax, and cash flow management", () => {
     const interest = Math.round(2000 * FINANCE_POLICY.dailyInterestRate * 100) / 100;
     expect(report.interestExpense).toBe(interest);
     expect(report.tax).toBeCloseTo(
-      Math.max(
-        0,
-        (baseReport.revenue -
-          baseReport.ingredientCost -
-          baseReport.expiredCost -
-          baseReport.wages -
-          baseReport.rent -
-          baseReport.utilities +
-          baseReport.royaltyIncome -
-          interest) *
-          ECONOMY.taxRate,
-      ),
+      Math.round(
+        Math.max(
+          0,
+          (baseReport.revenue -
+            baseReport.ingredientCost -
+            baseReport.expiredCost -
+            baseReport.wages -
+            baseReport.rent -
+            baseReport.utilities +
+            baseReport.royaltyIncome -
+            interest) *
+            ECONOMY.taxRate,
+        ) * 100,
+      ) / 100,
       5,
     );
     expect(report.netProfit).toBeCloseTo(
@@ -1970,9 +1990,13 @@ describe("cafe, convenience, mart, hotel, and factory operation modules", () => 
       const module = getIndustryModule(type);
       const started = startBusiness(type).state;
       if (!started) throw new Error(`${type} should start`);
-      expect(getServiceCapacity(started)).toBe(Math.round(60 * module.serviceCapacityMultiplier));
-      expect(getKitchenCapacity(started)).toBe(Math.round(900 * module.kitchenCapacityMultiplier));
-      expect(getSeatCapacity(started)).toBe(Math.round(70 * module.seatCapacityMultiplier));
+      expect(getServiceCapacity(started)).toBe(
+        Math.round(ECONOMY.startingStaff * ECONOMY.customersPerStaff * module.serviceCapacityMultiplier),
+      );
+      expect(getKitchenCapacity(started)).toBe(Math.round(1_080 * module.kitchenCapacityMultiplier));
+      expect(getSeatCapacity(started)).toBe(
+        Math.round(SEAT_UPGRADES[0].seats * SEAT_POLICY.turnsPerDay * module.seatCapacityMultiplier),
+      );
     }
     const cafe = startBusiness("cafe").state;
     if (!cafe) throw new Error("cafe should start");
@@ -2380,7 +2404,7 @@ describe("macro economy and regional markets", () => {
       5,
     );
     expect(report.netProfit).toBeCloseTo(
-      baseReport.netProfit + report.regionalIncome * (1 - ECONOMY.taxRate),
+      baseReport.netProfit + report.regionalIncome - (report.tax - baseReport.tax),
       5,
     );
     expect(next.cash).toBeCloseTo(entered.state.cash + report.netCashFlow, 5);
@@ -2538,5 +2562,108 @@ describe("macroeconomic effects on costs and interest", () => {
         (230 + MANAGER_POLICY.dailyWage) * getLaborCostMultiplier(tight.macro) * 100,
       ) / 100,
     );
+  });
+});
+
+describe("economy balance and fair sales", () => {
+  it("grows cash over repeat sales with balanced auto ordering while separating purchases from cost of goods", () => {
+    let state = applyAutoOrderPreset(createInitialState("restaurant"), "balanced").state;
+    const startingCash = state.cash;
+    for (let elapsed = 0; elapsed < 10; elapsed += 1) {
+      const before = state;
+      state = runBusinessDay(state);
+      const report = state.history[0];
+      if (!report) throw new Error("daily report expected");
+      expect(report.customersServed).toBeGreaterThan(0);
+      expect(report.expiredCost).toBe(0);
+      expect(report.operatingCashFlow).toBeCloseTo(
+        report.revenue -
+          report.wages -
+          report.rent -
+          report.utilities -
+          report.tax -
+          report.interestExpense +
+          (report.royaltyIncome ?? 0),
+        5,
+      );
+      expect(report.netProfit).toBeCloseTo(
+        report.revenue -
+          report.ingredientCost -
+          report.expiredCost -
+          report.wages -
+          report.rent -
+          report.utilities -
+          report.tax,
+        5,
+      );
+      const purchasedCost = state.supplierOrders
+        .filter((order) => report.autoOrders.some((autoOrder) => autoOrder.orderId === order.id))
+        .reduce((sum, order) => sum + order.totalCost, 0);
+      expect(state.cash).toBeCloseTo(before.cash - purchasedCost + report.netCashFlow, 5);
+    }
+    expect(state.cash).toBeGreaterThan(startingCash);
+  });
+
+  it("splits limited stock fairly and gives the same result when menu order is reversed", () => {
+    const initial = createInitialState("restaurant");
+    const porkStock = 10;
+    const limited: BusinessState = {
+      ...initial,
+      ingredientBatches: initial.ingredientBatches.map((batch) =>
+        batch.ingredientId === "pork" ? { ...batch, quantity: porkStock, expiresOn: 10 } : batch,
+      ),
+      ingredients: initial.ingredients.map((item) =>
+        item.id === "pork" ? { ...item, quantity: porkStock } : item,
+      ),
+    };
+    const normal = runBusinessDay(limited).history[0];
+    const reversed = runBusinessDay({ ...limited, menus: [...limited.menus].reverse() }).history[0];
+    if (!normal || !reversed) throw new Error("reports expected");
+    const soldById = (report: typeof normal): Record<string, number> =>
+      Object.fromEntries(report.menuSales.map((sale) => [sale.menuId, sale.sold]));
+    expect(soldById(normal)).toEqual(soldById(reversed));
+    expect(normal.revenue).toBeCloseTo(reversed.revenue, 5);
+    const porkMenus = normal.menuSales.filter(
+      (sale) => sale.menuId === "pork-bowl" || sale.menuId === "kimchi-stew",
+    );
+    expect(porkMenus.reduce((sum, sale) => sum + sale.sold, 0)).toBe(porkStock);
+    expect(porkMenus.every((sale) => sale.sold > 0)).toBe(true);
+  });
+
+  it("sizes auto orders from expected usage and delivery lead time without exceeding storage", () => {
+    const initial = createInitialState("restaurant");
+    const configured = applyAutoOrderPreset(initial, "balanced").state;
+    const porkRule = configured.autoOrderRules.find((rule) => rule.ingredientId === "pork");
+    if (!porkRule) throw new Error("pork rule expected");
+    const pork = INGREDIENTS.find((item) => item.id === "pork")!;
+    expect(porkRule.reorderPoint).toBeGreaterThan(pork.capacity * 0.5);
+    expect(porkRule.orderQuantity).toBeGreaterThan(0);
+    expect(porkRule.orderQuantity).toBeLessThanOrEqual(pork.capacity);
+
+    const next = runBusinessDay(configured);
+    const report = next.history[0];
+    if (!report) throw new Error("report expected");
+    const ordered = report.autoOrders.find((order) => order.ingredientId === "pork");
+    expect(ordered).toBeDefined();
+    if (ordered) {
+      expect(ordered.quantity).toBeGreaterThan(0);
+      expect(ordered.quantity).toBeLessThanOrEqual(pork.capacity - pork.startingStock);
+      expect(ordered.arrivesOn).toBeGreaterThan(initial.day);
+      expect(report.deliveredOrders).toHaveLength(0);
+    }
+
+    const recommendations = getRecommendedOrders(initial);
+    expect(recommendations.length).toBeGreaterThan(0);
+    for (const recommendation of recommendations) {
+      const definition = INGREDIENTS.find((item) => item.id === recommendation.ingredientId)!;
+      expect(recommendation.quantity).toBeGreaterThan(0);
+      expect(recommendation.currentStock + recommendation.incoming + recommendation.quantity).toBeLessThanOrEqual(
+        getIngredientCapacity(initial, definition),
+      );
+      expect(recommendation.quantity).toBeLessThanOrEqual(definition.capacity);
+    }
+    const placed = placeRecommendedOrders(initial);
+    expect(placed.skipped).toEqual([]);
+    expect(getRecommendedOrders(placed.state)).toHaveLength(0);
   });
 });
