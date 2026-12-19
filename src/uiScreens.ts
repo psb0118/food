@@ -9,7 +9,7 @@ export const SCREEN_TABS = [
 ] as const;
 
 export type ScreenId = (typeof SCREEN_TABS)[number]["id"];
-export const DEFAULT_SCREEN: ScreenId = "today";
+export const DEFAULT_SCREEN: ScreenId = "store";
 
 const TARGET_SCREENS: Record<string, ScreenId> = {
   todayScreen: "today",
