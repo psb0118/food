@@ -39,14 +39,16 @@ describe("operations management tabs", () => {
     expect(mainSource).toContain("ArrowRight");
     expect(mainSource).toContain("ArrowLeft");
     expect(mainSource).toContain("revealOpsTabForTarget");
-    expect(mainSource).toContain("pane.hidden = !active");
+    expect(mainSource).toContain("pane.hidden = pane.dataset.opsPane !== nextTab");
   });
 
   it("keeps the tab bar separate from the scrolling management content", () => {
     expect(cssSource).toContain(".ops-tabbar");
     expect(cssSource).toContain(".ops-panels");
-    expect(cssSource).toMatch(/\.ops-panels\s*\{[^}]*overflow-y:\s*auto/s);
+    expect(cssSource).toMatch(/\.ops-panels\s*\{[^}]*overflow:\s*visible/s);
+    expect(cssSource).not.toMatch(/\.ops-panels\s*\{[^}]*overflow-y:\s*auto/s);
     expect(cssSource).toMatch(/\.ops-tabbar\s*\{[^}]*position:\s*sticky/s);
+    expect(cssSource).toMatch(/\.screen-ops #opsSection\s*\{[^}]*max-height:\s*none/s);
     expect(cssSource).toContain("grid-template-columns: repeat(5, minmax(0, 1fr))");
     expect(cssSource).toContain("grid-template-columns: repeat(3, minmax(0, 1fr))");
   });

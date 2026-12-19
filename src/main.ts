@@ -1961,8 +1961,13 @@ $("#ingredientList").addEventListener("click", (event) => {
   if (!button) return;
   const ingredientId = button.dataset.buyIngredient as IngredientId | undefined;
   if (!ingredientId) return;
-  const result = mutateActiveStore((store) => buyIngredient(store, ingredientId));
-  showMessage(result.purchased ? `${result.purchased}${getModuleIngredientUnit(state.businessType, ingredientId)} 구매했어요.` : "구매할 수 없어요.");
+  const store = getViewedState();
+  const result = mutateActiveStore((current) => buyIngredient(current, ingredientId));
+  showMessage(
+    result.purchased
+      ? `${result.purchased}${getModuleIngredientUnit(store.businessType, ingredientId)} 구매했어요.`
+      : result.reason ?? "구매할 수 없어요.",
+  );
   render();
 });
 
@@ -1973,11 +1978,12 @@ $("#ingredientList").addEventListener("click", (event) => {
   if (!button) return;
   const ingredientId = button.dataset.orderIngredient as IngredientId | undefined;
   if (!ingredientId) return;
-  const result = mutateActiveStore((store) => placeSupplierOrder(store, ingredientId, 20));
+  const store = getViewedState();
+  const result = mutateActiveStore((current) => placeSupplierOrder(current, ingredientId, ECONOMY.purchaseBatch));
   if (result.order) {
     const supplier = SUPPLIERS.find((item) => item.id === result.order!.supplierId);
     const delayText = result.order.delayDays > 0 ? ` (${result.order.delayDays}일 지연 예상)` : "";
-    showMessage((supplier ? getModuleSupplierName(state.businessType, supplier.id) : "공급업체") + "에 주문했어요 · " + result.order.arrivesOn + "일차 도착" + delayText);
+    showMessage((supplier ? getModuleSupplierName(store.businessType, supplier.id) : "공급업체") + "에 주문했어요 · " + result.order.arrivesOn + "일차 도착" + delayText);
   } else {
     showMessage(result.reason ?? "주문할 수 없어요.");
   }
@@ -2472,9 +2478,7 @@ function showOpsTab(tabId: OpsTabId, focusTab = false): void {
     if (active && focusTab) tab.focus();
   }
   for (const pane of document.querySelectorAll<HTMLElement>("[data-ops-pane]")) {
-    const active = pane.dataset.opsPane === nextTab;
-    pane.hidden = !active;
-    if (active) pane.scrollTop = 0;
+    pane.hidden = pane.dataset.opsPane !== nextTab;
   }
 }
 
@@ -2482,22 +2486,6 @@ function revealOpsTabForTarget(target: HTMLElement | null): void {
   const pane = target?.closest<HTMLElement>("[data-ops-pane]");
   const tabId = pane?.dataset.opsPane;
   if (isOpsTabId(tabId)) showOpsTab(tabId);
-}
-
-function scrollOpsTargetIntoView(target: HTMLElement | null): boolean {
-  if (!target) return false;
-  const pane = target.closest<HTMLElement>("[data-ops-pane]");
-  const panels = pane?.closest<HTMLElement>(".ops-panels");
-  if (!pane || !panels || getComputedStyle(panels).overflowY !== "auto") return false;
-  const offset = target.getBoundingClientRect().top - panels.getBoundingClientRect().top + panels.scrollTop;
-  panels.scrollTop = Math.max(0, offset - 8);
-  const section = target.closest<HTMLElement>("#opsSection");
-  if (section) {
-    const top = section.getBoundingClientRect().top;
-    const navHeight = stickyNav?.offsetHeight ?? 0;
-    if (top < navHeight + 8) window.scrollBy({ top: top - navHeight - 16, behavior: "instant" });
-  }
-  return true;
 }
 
 function showScreen(screenId: ScreenId): void {
@@ -2522,10 +2510,9 @@ function revealHashTarget(rawId: string): void {
   if (screenId) showScreen(screenId);
   revealOpsTabForTarget(target);
   if (!target) return;
-  const opsScrolled = scrollOpsTargetIntoView(target);
   window.requestAnimationFrame(() => {
     if (target.classList.contains("screen")) window.scrollTo({ top: 0, behavior: "instant" });
-    else if (!opsScrolled) target.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "start" });
+    else target.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "start" });
   });
   if (id) window.history.replaceState(null, "", `#${id}`);
 }
@@ -2551,10 +2538,9 @@ function applyInitialLocation(): void {
   const target = document.getElementById(rawId);
   if (!target) return;
   revealOpsTabForTarget(target);
-  const opsScrolled = scrollOpsTargetIntoView(target);
   window.requestAnimationFrame(() => {
     if (target.classList.contains("screen")) window.scrollTo({ top: 0, behavior: "instant" });
-    else if (!opsScrolled) target.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "start" });
+    else target.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "start" });
   });
 }
 

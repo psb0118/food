@@ -781,6 +781,40 @@ describe("expiring ingredient discount and emergency menu adjustment", () => {
     expect(adjusted.ingredients.every((item) => item.quantity >= 0)).toBe(true);
     expect(runBusinessDay({ ...limitedPork, emergencyMenuAdjust: false }).history[0].adjustedSales).toBe(0);
   });
+
+  it("never sells more redirected customers than the unmet demand", () => {
+    const initial = createInitialState();
+    const employee = initial.employees[0];
+    if (!employee) throw new Error("기본 직원이 없습니다.");
+    const state: BusinessState = {
+      ...initial,
+      employees: Array.from({ length: 5 }, (_, index) => ({ ...employee, id: `extra-${index}` })),
+      staff: 5,
+      menus: [
+        { id: "pork-only", name: "돼지구이", description: "", price: 25, popularity: 1.2, cookMinutes: 10, recipe: [{ ingredientId: "pork", quantity: 1 }] },
+        { id: "rice-only", name: "쌀밥", description: "", price: 25, popularity: 1.05, cookMinutes: 10, recipe: [{ ingredientId: "rice", quantity: 1 }] },
+        { id: "tofu-only", name: "두부구이", description: "", price: 25, popularity: 0.9, cookMinutes: 10, recipe: [{ ingredientId: "tofu", quantity: 1 }] },
+      ],
+      ingredientBatches: initial.ingredientBatches
+        .filter((batch) => batch.ingredientId !== "pork")
+        .map((batch) => ({ ...batch, quantity: 100, expiresOn: 10 })),
+      ingredients: initial.ingredients.map((item) => ({ ...item, quantity: item.id === "pork" ? 0 : 100 })),
+    };
+    const report = runBusinessDay(setExpiryResponse(state, { emergencyMenuAdjust: true })).history[0];
+    expect(report.menuSales[0].sold).toBe(0);
+    expect(report.adjustedSales).toBeGreaterThan(0);
+    expect(report.adjustedSales).toBeLessThanOrEqual(report.menuSales[0].wanted);
+    expect(report.customersServed).toBeLessThanOrEqual(report.customersWanted);
+    expect(report.customersServed).toBe(report.customersWanted);
+  });
+
+  it("explains why an immediate ingredient purchase failed", () => {
+    const initial = createInitialState();
+    expect(buyIngredient({ ...initial, cash: 0 }, "pork", 20).reason).toContain("현금");
+    const full = buyIngredient(initial, "pork", 500);
+    expect(full.purchased).toBeGreaterThan(0);
+    expect(buyIngredient(full.state, "pork", 20).reason).toContain("창고");
+  });
 });
 
 describe("cooking time and kitchen equipment throughput", () => {

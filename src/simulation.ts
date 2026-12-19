@@ -384,6 +384,7 @@ export interface PurchaseResult {
   state: BusinessState;
   purchased: number;
   cost: number;
+  reason?: string;
 }
 
 export interface KitchenEquipment {
@@ -3573,7 +3574,15 @@ export function buyIngredient(
   const requestedQuantity = Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0;
   const purchased = Math.min(availableSpace, requestedQuantity, affordable);
   const cost = Math.round(purchased * unitCost * 100) / 100;
-  if (purchased === 0) return { state, purchased: 0, cost: 0 };
+  if (purchased === 0) {
+    const reason =
+      requestedQuantity <= 0
+        ? "구매 수량이 올바르지 않아요."
+        : availableSpace <= 0
+          ? "창고 공간이 부족해요."
+          : "보유 현금이 부족해요.";
+    return { state, purchased: 0, cost: 0, reason };
+  }
 
   const batch: IngredientBatch = {
     id: `purchase-${state.day}-${ingredientId}-${state.ingredientBatches.length}`,
@@ -4046,7 +4055,7 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
         workingState.menus,
         desiredExtra,
         freshBatches,
-        remainingCapacity,
+        Math.min(remainingCapacity, unmetDemand),
         remainingCookMinutes,
       );
       workingState.menus.forEach((menu, index) => {

@@ -20,6 +20,10 @@ describe("screen navigation", () => {
     expect(getScreenForTargetId("cleanStore")).toBe("ops");
     expect(getScreenForTargetId("staffList")).toBe("ops");
     expect(getScreenForTargetId("managerPanel")).toBe("ops");
+    for (const panelId of ["opsPanelMenu", "opsPanelStock", "opsPanelStaff", "opsPanelFacility", "opsPanelManager"]) {
+      expect(getScreenForTargetId(panelId)).toBe("ops");
+      expect(resolveInitialScreen(`#${panelId}`)).toBe("ops");
+    }
     expect(getScreenForTargetId("financePanel")).toBe("finance");
     expect(getScreenForTargetId("reportList")).toBe("report");
     expect(getScreenForTargetId("branchPanel")).toBe("expand");

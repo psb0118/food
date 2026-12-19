@@ -4025,10 +4025,6 @@ input[type="checkbox"]:disabled {
 }
 
 .screen-ops #opsSection {
-  max-height: calc(100dvh - 230px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
   border-color: var(--ink);
   border-width: 1.5px;
 }
@@ -4067,7 +4063,6 @@ input[type="checkbox"]:disabled {
   }
 
   .screen-ops #opsSection {
-    max-height: none;
     overflow: visible;
   }
 
@@ -4112,7 +4107,8 @@ input[type="checkbox"]:disabled {
 .screen-ops #opsSection {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  max-height: none;
+  overflow: visible;
 }
 
 .screen-ops #opsSection > .quick-settings {
@@ -4120,6 +4116,9 @@ input[type="checkbox"]:disabled {
 }
 
 .ops-tabbar {
+  position: sticky;
+  top: calc(var(--nav-height, 44px) + 6px);
+  z-index: 7;
   flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -4128,6 +4127,7 @@ input[type="checkbox"]:disabled {
   padding: 9px 0 9px;
   background: var(--surface);
   border-bottom: 1px solid var(--line-soft);
+  box-shadow: 0 6px 12px -10px rgba(25, 27, 39, 0.55);
 }
 
 .ops-tab {
@@ -4161,16 +4161,18 @@ input[type="checkbox"]:disabled {
 }
 
 .ops-panels {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  overflow: visible;
   padding: 2px 2px 4px 0;
 }
 
 .ops-pane {
   min-width: 0;
+}
+
+.ops-pane [id] {
+  scroll-margin-top: calc(var(--shell-offset, 130px) + 60px);
 }
 
 .ops-pane > .section-heading:first-child,
@@ -4189,21 +4191,13 @@ input[type="checkbox"]:disabled {
 }
 
 @media (max-width: 920px) {
-  .screen-ops #opsSection {
-    overflow: visible;
-  }
-
   .ops-tabbar {
-    position: sticky;
     top: var(--nav-height, 44px);
-    z-index: 7;
     margin-top: 8px;
     padding: 8px 0;
-    box-shadow: 0 6px 12px -10px rgba(25, 27, 39, 0.55);
   }
 
   .ops-panels {
-    overflow: visible;
     padding-right: 0;
   }
 }
