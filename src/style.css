@@ -3941,3 +3941,155 @@ input[type="checkbox"]:disabled {
     font-size: 10px;
   }
 }
+
+
+/* ---------- MANAGEMENT SCREEN HUD ---------- */
+.top-shell .topbar {
+  color: var(--text-on-accent);
+  background: var(--ink);
+  border-bottom-color: rgba(255, 255, 255, 0.12);
+}
+
+.top-shell .brand,
+.top-shell .brand-name {
+  color: var(--text-on-accent);
+}
+
+.top-shell .brand-sub,
+.top-shell .save-status {
+  color: #c7cbd9;
+}
+
+.top-shell .brand-mark {
+  border-color: var(--yellow);
+}
+
+.top-shell .top-metrics > div {
+  background: #30354f;
+  border-color: #505570;
+}
+
+.top-shell .top-metrics > div:nth-child(1) {
+  background: #51472d;
+  border-color: var(--yellow);
+}
+
+.top-shell .top-metrics small {
+  color: #d9dced;
+}
+
+.top-shell .top-metrics strong {
+  color: #fffdf8;
+}
+
+.top-shell .new-game-button {
+  color: var(--text-on-accent);
+  background: #343951;
+  border-color: #747a94;
+  box-shadow: 0 2px 0 #111426;
+}
+
+.section-nav {
+  border-bottom: 1px solid #454a65;
+}
+
+.layout {
+  padding-top: 16px;
+}
+
+.screen-today,
+.screen-goal,
+.screen-finance,
+.screen-report {
+  width: min(1240px, 100%);
+}
+
+.screen-today {
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.75fr);
+  align-items: start;
+  gap: 14px;
+}
+
+.screen-today .intro-row {
+  grid-column: 1 / -1;
+  padding: 2px 4px 5px;
+}
+
+.screen-today .todo-panel,
+.screen-today .risk-panel {
+  height: 100%;
+}
+
+.screen-ops {
+  gap: 14px;
+}
+
+.screen-ops #opsSection {
+  max-height: calc(100dvh - 230px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border-color: var(--ink);
+  border-width: 1.5px;
+}
+
+.screen-ops .market-panel {
+  position: sticky;
+  top: 14px;
+  border-color: var(--ink);
+  border-width: 1.5px;
+}
+
+.screen-expand .expandable-panel {
+  border-color: var(--ink);
+}
+
+.screen-goal .goal-panel,
+.screen-finance .finance-panel {
+  border-color: var(--ink);
+  border-width: 1.5px;
+}
+
+.screen-report .report-card {
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  padding: 0 18px 18px;
+}
+
+@media (max-width: 920px) {
+  .screen-today {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .screen-today .intro-row {
+    grid-column: auto;
+  }
+
+  .screen-ops #opsSection {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .screen-ops .market-panel {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .layout {
+    padding-top: 12px;
+  }
+
+  .screen-today,
+  .screen-store,
+  .screen-goal,
+  .screen-finance,
+  .screen-report {
+    width: 100%;
+  }
+
+  .screen-report .report-card {
+    padding: 0 12px 14px;
+  }
+}
