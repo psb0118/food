@@ -132,6 +132,7 @@ import { clearSave, loadSave, writeSave, type SaveLoadResult } from "./save";
 import { buildStoreSceneModel, createStoreScene, type StoreSceneController } from "./storeScene";
 import { SCREEN_TABS, getScreenForTargetId, resolveInitialScreen, type ScreenId } from "./uiScreens";
 import { getModalTabTarget } from "./modalAccessibility";
+import { DEFAULT_OPS_TAB, OPS_TABS, isOpsTabId, type OpsTabId } from "./opsTabs";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("앱 컨테이너를 찾을 수 없습니다.");
@@ -146,6 +147,7 @@ const expandedPanels = new Set<ExpansionFeatureId>();
 const openReportDays = new Set<number>();
 type StoreTab = "main" | "branch";
 let activeStore: StoreTab = "main";
+let activeOpsTab: OpsTabId = DEFAULT_OPS_TAB;
 const EMPTY_REPORT_TEXT = "아직 영업 기록이 없어요. 첫 영업을 시작해 보세요.";
 
 function getViewedState(): BusinessState {
@@ -369,79 +371,96 @@ app.innerHTML = `
           <div class="quick-copy"><strong>어제 설정 다시 쓰기</strong><small id="yesterdaySettingsHint">하루 영업을 마치면 그날 설정이 저장돼요.</small></div>
           <button id="repeatYesterday" type="button" class="buy-button" disabled>어제 설정 그대로</button>
         </div>
-        <div class="section-heading"><div>${eyebrow("매일 운영")}<h2 id="menuHeading">메뉴 관리</h2></div><span class="live-dot" id="menuCount">3개 메뉴</span></div>
-        <div id="menuList" class="menu-list"></div>
-        <div class="develop-block">
-          <div class="control-label"><span id="developLabel">새 메뉴 개발</span><strong>개발비 ${money(MENU_DEVELOPMENT.cost)}</strong></div>
-          <div class="develop-grid">
-            <input id="newMenuName" type="text" maxlength="${MENU_DEVELOPMENT.nameMaxLength}" placeholder="새 메뉴 이름" aria-label="새 메뉴 이름">
-            <input id="newMenuPrice" type="number" min="${ECONOMY.minimumPrice * 1_000}" max="${ECONOMY.maximumPrice * 1_000}" step="500" value="12000" aria-label="새 메뉴 판매가(원)">
-          </div>
-          <div id="newMenuRecipe" class="recipe-grid">
-            ${INGREDIENTS.map((definition) => `<label class="recipe-pick"><span>${definition.name}</span><input type="number" min="0" max="${MENU_DEVELOPMENT.maxRecipeQuantity}" step="1" value="0" data-recipe-ingredient="${definition.id}" aria-label="${definition.name} 수량"></label>`).join("")}
-          </div>
-          <div class="develop-foot"><small id="newMenuCost" class="hint">예상 원가 0원</small><button id="developMenu" class="buy-button">메뉴 개발</button></div>
-          <p id="menuNotice" class="hint notice" role="status" aria-live="polite"></p>
+        <div class="ops-tabbar" id="opsTabs" role="tablist" aria-label="운영 관리">
+          ${OPS_TABS.map((tab, index) => `<button type="button" role="tab" class="ops-tab${index === 0 ? " active" : ""}" id="opsTab-${tab.id}" data-ops-tab="${tab.id}" aria-controls="${tab.panelId}" aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}">${tab.label}</button>`).join("")}
         </div>
-        <div class="expiry-block">
-          <div class="control-label"><span>임박 재료 대응</span><strong>오늘·내일 만료 대상</strong></div>
-          <label class="toggle-row"><input type="checkbox" id="discountExpiring"><span><b>임박 재료 할인</b><small>오늘·내일 만료 재료를 쓰는 메뉴를 ${expiryDiscountPercent}% 할인해요.</small></span></label>
-          <label class="toggle-row"><input type="checkbox" id="emergencyMenuAdjust"><span><b>긴급 메뉴 조정</b><small>재료가 부족한 메뉴의 손님을 팔 수 있는 메뉴로 돌려요.</small></span></label>
+        <div class="ops-panels">
+          <section class="ops-pane" id="opsPanelMenu" data-ops-pane="menu" role="tabpanel" aria-labelledby="opsTab-menu">
+            <div class="section-heading"><div>${eyebrow("매일 운영")}<h2 id="menuHeading">메뉴 관리</h2></div><span class="live-dot" id="menuCount">3개 메뉴</span></div>
+            <div id="menuList" class="menu-list"></div>
+            <div class="develop-block">
+              <div class="control-label"><span id="developLabel">새 메뉴 개발</span><strong>개발비 ${money(MENU_DEVELOPMENT.cost)}</strong></div>
+              <div class="develop-grid">
+                <input id="newMenuName" type="text" maxlength="${MENU_DEVELOPMENT.nameMaxLength}" placeholder="새 메뉴 이름" aria-label="새 메뉴 이름">
+                <input id="newMenuPrice" type="number" min="${ECONOMY.minimumPrice * 1_000}" max="${ECONOMY.maximumPrice * 1_000}" step="500" value="12000" aria-label="새 메뉴 판매가(원)">
+              </div>
+              <div id="newMenuRecipe" class="recipe-grid">
+                ${INGREDIENTS.map((definition) => `<label class="recipe-pick"><span>${definition.name}</span><input type="number" min="0" max="${MENU_DEVELOPMENT.maxRecipeQuantity}" step="1" value="0" data-recipe-ingredient="${definition.id}" aria-label="${definition.name} 수량"></label>`).join("")}
+              </div>
+              <div class="develop-foot"><small id="newMenuCost" class="hint">예상 원가 0원</small><button id="developMenu" class="buy-button">메뉴 개발</button></div>
+              <p id="menuNotice" class="hint notice" role="status" aria-live="polite"></p>
+            </div>
+            <div class="expiry-block">
+              <div class="control-label"><span>임박 재료 대응</span><strong>오늘·내일 만료 대상</strong></div>
+              <label class="toggle-row"><input type="checkbox" id="discountExpiring"><span><b>임박 재료 할인</b><small>오늘·내일 만료 재료를 쓰는 메뉴를 ${expiryDiscountPercent}% 할인해요.</small></span></label>
+              <label class="toggle-row"><input type="checkbox" id="emergencyMenuAdjust"><span><b>긴급 메뉴 조정</b><small>재료가 부족한 메뉴의 손님을 팔 수 있는 메뉴로 돌려요.</small></span></label>
+            </div>
+          </section>
+          <section class="ops-pane" id="opsPanelStock" data-ops-pane="stock" role="tabpanel" aria-labelledby="opsTab-stock" hidden>
+            <div class="section-heading ingredient-heading"><div>${eyebrow("재고")}<h2 id="ingredientHeading">식재료 관리</h2></div></div>
+            <div id="orderAssistant" class="assistant-block">
+              <div class="control-label"><span>추천 발주</span><strong id="recommendedOrderCost">-</strong></div>
+              <p id="recommendedOrderText" class="hint"></p>
+              <button id="orderRecommended" type="button" class="buy-button" disabled>추천 발주 한 번에</button>
+            </div>
+            <div class="assistant-block">
+              <div class="control-label"><span>자동 발주 기준</span><strong>한 번에 적용</strong></div>
+              <div id="autoPresetButtons" class="preset-buttons" role="group" aria-label="자동 발주 기준"></div>
+              <p id="autoPresetHint" class="hint"></p>
+            </div>
+            <div id="ingredientList" class="ingredient-list"></div>
+            <p class="hint">영업 전 재고가 발주점 이하이면 자동으로 미리 주문해요.</p>
+            <div class="section-heading supplier-heading"><div>${eyebrow("거래처")}<h2>공급업체 주문</h2></div></div>
+            <div id="supplierList" class="supplier-list"></div>
+            <p class="hint supplier-hint">물가가 오르면 단가가 오르고, 신뢰도가 낮으면 납품이 늦어요.</p>
+            <div id="supplierOrderList" class="supplier-order-list"></div>
+          </section>
+          <section class="ops-pane" id="opsPanelStaff" data-ops-pane="staff" role="tabpanel" aria-labelledby="opsTab-staff" hidden>
+            <div class="control-block">
+              <div class="control-label"><span>직원 관리</span><strong id="staffValue">-</strong></div>
+              <div id="staffList" class="staff-list"></div>
+              <p id="staffSummary" class="hint">-</p>
+              <div class="hire-row">
+                <button id="hireService" class="buy-button">홀 직원 채용 · ${money(getStaffRole("service").hiringCost)}</button>
+                <button id="hireKitchen" class="buy-button">주방 직원 채용 · ${money(getStaffRole("kitchen").hiringCost)}</button>
+              </div>
+              <p id="staffHint" class="hint"></p>
+            </div>
+          </section>
+          <section class="ops-pane" id="opsPanelFacility" data-ops-pane="facility" role="tabpanel" aria-labelledby="opsTab-facility" hidden>
+            <div class="control-block">
+              <div class="control-label"><span>매장 위생</span><strong id="hygieneControlValue">-</strong></div>
+              <div class="kitchen-row"><span>하루 ${HYGIENE_POLICY.dailyDecay}씩 떨어지고, 폐기 시 ${HYGIENE_POLICY.wastePenalty} 더 떨어져</span><button id="cleanStore" class="buy-button has-reason-text" aria-describedby="cleanStoreReason">매장 청소 · ${money(HYGIENE_POLICY.cleaningCost)}</button><small id="cleanStoreReason" class="disabled-reason" aria-live="polite"></small></div>
+              <p class="hint">위생이 낮으면 평점·평판이 내려가고, 청소하면 ${HYGIENE_POLICY.cleaningGain} 올라요.</p>
+            </div>
+            <div class="control-block">
+              <div class="control-label"><span>시설 개선</span><strong id="facilityValue">-</strong></div>
+              <div id="facilityList" class="facility-list"></div>
+              <p id="facilityHint" class="hint"></p>
+            </div>
+          </section>
+          <section class="ops-pane" id="opsPanelManager" data-ops-pane="manager" role="tabpanel" aria-labelledby="opsTab-manager" hidden>
+            <div class="control-block">
+              <div class="control-label"><span>매니저</span><strong id="managerValue">-</strong></div>
+              <div id="managerPanel" class="manager-panel"></div>
+              <p class="hint">고용하면 하루 급여 ${money(MANAGER_POLICY.dailyWage)}, 자동 운영을 켜면 청소·할인·조정을 대신해요.</p>
+            </div>
+          </section>
         </div>
-        <div class="section-heading ingredient-heading"><div>${eyebrow("재고")}<h2 id="ingredientHeading">식재료 관리</h2></div></div>
-        <div id="orderAssistant" class="assistant-block">
-          <div class="control-label"><span>추천 발주</span><strong id="recommendedOrderCost">-</strong></div>
-          <p id="recommendedOrderText" class="hint"></p>
-          <button id="orderRecommended" type="button" class="buy-button" disabled>추천 발주 한 번에</button>
+        <div class="ops-actions">
+          <button id="openBusiness" class="primary-button">하루 영업 시작</button>
+          <p class="hint bottom-hint">가격이 비싸면 손님이 줄고, 재료가 부족한 메뉴는 팔 수 없어요.</p>
+          <details class="rules-more">
+            <summary>운영 규칙 자세히 보기</summary>
+            <ul>
+              <li>자동 발주는 영업 전 재고와 예정 물량을 확인하고 미리 결제해요.</li>
+              <li>공급 단가는 매일 바뀌고, 신뢰도가 낮으면 납품이 1~2일 늦어질 수 있어요.</li>
+              <li>위생은 하루 ${HYGIENE_POLICY.dailyDecay}씩, 폐기 때마다 ${HYGIENE_POLICY.wastePenalty}씩 내려가요.</li>
+              <li>새 직원 숙련도는 ${STAFF_POLICY.newHireSkill}에서 시작하고, 실업률이 낮으면 인건비가 조금 올라요.</li>
+              <li>매니저 자동 운영은 위생이 ${MANAGER_POLICY.autoCleanThreshold} 미만이면 청소·임박 할인·긴급 조정을 처리해요.</li>
+            </ul>
+          </details>
         </div>
-        <div class="assistant-block">
-          <div class="control-label"><span>자동 발주 기준</span><strong>한 번에 적용</strong></div>
-          <div id="autoPresetButtons" class="preset-buttons" role="group" aria-label="자동 발주 기준"></div>
-          <p id="autoPresetHint" class="hint"></p>
-        </div>
-        <div id="ingredientList" class="ingredient-list"></div>
-        <p class="hint">영업 전 재고가 발주점 이하이면 자동으로 미리 주문해요.</p>
-        <div class="section-heading supplier-heading"><div>${eyebrow("거래처")}<h2>공급업체 주문</h2></div></div>
-        <div id="supplierList" class="supplier-list"></div>
-        <p class="hint supplier-hint">물가가 오르면 단가가 오르고, 신뢰도가 낮으면 납품이 늦어요.</p>
-        <div id="supplierOrderList" class="supplier-order-list"></div>
-        <div class="control-block">
-          <div class="control-label"><span>매장 위생</span><strong id="hygieneControlValue">-</strong></div>
-          <div class="kitchen-row"><span>하루 ${HYGIENE_POLICY.dailyDecay}씩 떨어지고, 폐기 시 ${HYGIENE_POLICY.wastePenalty} 더 떨어져</span><button id="cleanStore" class="buy-button has-reason-text" aria-describedby="cleanStoreReason">매장 청소 · ${money(HYGIENE_POLICY.cleaningCost)}</button><small id="cleanStoreReason" class="disabled-reason" aria-live="polite"></small></div>
-          <p class="hint">위생이 낮으면 평점·평판이 내려가고, 청소하면 ${HYGIENE_POLICY.cleaningGain} 올라요.</p>
-        </div>
-        <div class="control-block">
-          <div class="control-label"><span>직원 관리</span><strong id="staffValue">-</strong></div>
-          <div id="staffList" class="staff-list"></div>
-          <p id="staffSummary" class="hint">-</p>
-          <div class="hire-row">
-            <button id="hireService" class="buy-button">홀 직원 채용 · ${money(getStaffRole("service").hiringCost)}</button>
-            <button id="hireKitchen" class="buy-button">주방 직원 채용 · ${money(getStaffRole("kitchen").hiringCost)}</button>
-          </div>
-          <p id="staffHint" class="hint"></p>
-        </div>
-        <div class="control-block">
-          <div class="control-label"><span>매니저</span><strong id="managerValue">-</strong></div>
-          <div id="managerPanel" class="manager-panel"></div>
-          <p class="hint">고용하면 하루 급여 ${money(MANAGER_POLICY.dailyWage)}, 자동 운영을 켜면 청소·할인·조정을 대신해요.</p>
-        </div>
-        <div class="control-block">
-          <div class="control-label"><span>시설 개선</span><strong id="facilityValue">-</strong></div>
-          <div id="facilityList" class="facility-list"></div>
-          <p id="facilityHint" class="hint"></p>
-        </div>
-        <button id="openBusiness" class="primary-button">하루 영업 시작</button>
-        <p class="hint bottom-hint">가격이 비싸면 손님이 줄고, 재료가 부족한 메뉴는 팔 수 없어요.</p>
-        <details class="rules-more">
-          <summary>운영 규칙 자세히 보기</summary>
-          <ul>
-            <li>자동 발주는 영업 전 재고와 예정 물량을 확인하고 미리 결제해요.</li>
-            <li>공급 단가는 매일 바뀌고, 신뢰도가 낮으면 납품이 1~2일 늦어질 수 있어요.</li>
-            <li>위생은 하루 ${HYGIENE_POLICY.dailyDecay}씩, 폐기 때마다 ${HYGIENE_POLICY.wastePenalty}씩 내려가요.</li>
-            <li>새 직원 숙련도는 ${STAFF_POLICY.newHireSkill}에서 시작하고, 실업률이 낮으면 인건비가 조금 올라요.</li>
-            <li>매니저 자동 운영은 위생이 ${MANAGER_POLICY.autoCleanThreshold} 미만이면 청소·임박 할인·긴급 조정을 처리해요.</li>
-          </ul>
-        </details>
       </section>
       <section class="panel market-panel" id="marketSection">
         <div class="section-heading"><div>${eyebrow("동네 시장")}<h2>주변 상권</h2></div></div>
@@ -2307,6 +2326,33 @@ $("#autoPresetButtons").addEventListener("click", (event) => {
   render();
 });
 
+$("#opsTabs").addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  const tab = target.closest<HTMLButtonElement>("[data-ops-tab]");
+  if (!tab) return;
+  const tabId = tab.dataset.opsTab;
+  if (isOpsTabId(tabId)) showOpsTab(tabId);
+});
+
+$("#opsTabs").addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  const tab = target.closest<HTMLButtonElement>("[data-ops-tab]");
+  if (!tab) return;
+  const currentIndex = OPS_TABS.findIndex((item) => item.id === tab.dataset.opsTab);
+  if (currentIndex < 0) return;
+  let nextIndex = -1;
+  if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % OPS_TABS.length;
+  else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + OPS_TABS.length) % OPS_TABS.length;
+  else if (event.key === "Home") nextIndex = 0;
+  else if (event.key === "End") nextIndex = OPS_TABS.length - 1;
+  if (nextIndex < 0) return;
+  event.preventDefault();
+  const nextTab = OPS_TABS[nextIndex];
+  if (nextTab) showOpsTab(nextTab.id, true);
+});
+
 $("#openBusiness").addEventListener("click", runBusinessDayFromUi);
 $("#runDayAction").addEventListener("click", runBusinessDayFromUi);
 
@@ -2411,7 +2457,47 @@ const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)")
 
 function updateShellOffset(): void {
   if (!stickyNav) return;
+  document.documentElement.style.setProperty("--nav-height", `${stickyNav.offsetHeight}px`);
   document.documentElement.style.setProperty("--shell-offset", `${stickyNav.offsetHeight + 16}px`);
+}
+
+function showOpsTab(tabId: OpsTabId, focusTab = false): void {
+  const nextTab = isOpsTabId(tabId) ? tabId : DEFAULT_OPS_TAB;
+  activeOpsTab = nextTab;
+  for (const tab of document.querySelectorAll<HTMLButtonElement>("[data-ops-tab]")) {
+    const active = tab.dataset.opsTab === nextTab;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    if (active && focusTab) tab.focus();
+  }
+  for (const pane of document.querySelectorAll<HTMLElement>("[data-ops-pane]")) {
+    const active = pane.dataset.opsPane === nextTab;
+    pane.hidden = !active;
+    if (active) pane.scrollTop = 0;
+  }
+}
+
+function revealOpsTabForTarget(target: HTMLElement | null): void {
+  const pane = target?.closest<HTMLElement>("[data-ops-pane]");
+  const tabId = pane?.dataset.opsPane;
+  if (isOpsTabId(tabId)) showOpsTab(tabId);
+}
+
+function scrollOpsTargetIntoView(target: HTMLElement | null): boolean {
+  if (!target) return false;
+  const pane = target.closest<HTMLElement>("[data-ops-pane]");
+  const panels = pane?.closest<HTMLElement>(".ops-panels");
+  if (!pane || !panels || getComputedStyle(panels).overflowY !== "auto") return false;
+  const offset = target.getBoundingClientRect().top - panels.getBoundingClientRect().top + panels.scrollTop;
+  panels.scrollTop = Math.max(0, offset - 8);
+  const section = target.closest<HTMLElement>("#opsSection");
+  if (section) {
+    const top = section.getBoundingClientRect().top;
+    const navHeight = stickyNav?.offsetHeight ?? 0;
+    if (top < navHeight + 8) window.scrollBy({ top: top - navHeight - 16, behavior: "instant" });
+  }
+  return true;
 }
 
 function showScreen(screenId: ScreenId): void {
@@ -2434,10 +2520,12 @@ function revealHashTarget(rawId: string): void {
     getScreenForTargetId(id) ??
     (target?.closest<HTMLElement>("[data-screen]")?.dataset.screen as ScreenId | undefined);
   if (screenId) showScreen(screenId);
+  revealOpsTabForTarget(target);
   if (!target) return;
+  const opsScrolled = scrollOpsTargetIntoView(target);
   window.requestAnimationFrame(() => {
     if (target.classList.contains("screen")) window.scrollTo({ top: 0, behavior: "instant" });
-    else target.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "start" });
+    else if (!opsScrolled) target.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "start" });
   });
   if (id) window.history.replaceState(null, "", `#${id}`);
 }
@@ -2462,9 +2550,11 @@ function applyInitialLocation(): void {
   if (!rawId) return;
   const target = document.getElementById(rawId);
   if (!target) return;
+  revealOpsTabForTarget(target);
+  const opsScrolled = scrollOpsTargetIntoView(target);
   window.requestAnimationFrame(() => {
     if (target.classList.contains("screen")) window.scrollTo({ top: 0, behavior: "instant" });
-    else target.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "start" });
+    else if (!opsScrolled) target.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "start" });
   });
 }
 
