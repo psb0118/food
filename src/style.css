@@ -4093,3 +4093,16 @@ input[type="checkbox"]:disabled {
     padding: 0 12px 14px;
   }
 }
+
+
+/* ---------- STORE SELECTOR IN GAME HUD ---------- */
+.game-store-tabs {
+  grid-column: 1 / -1;
+  margin-bottom: -4px;
+}
+
+@media (max-width: 720px) {
+  .game-store-tabs {
+    margin-bottom: 0;
+  }
+}
