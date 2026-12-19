@@ -32,7 +32,7 @@ describe("long-run simulation stability", () => {
         }
 
         expectFiniteNumbers(state);
-        expect(state.cash).toBeFinite();
+        expect(Number.isFinite(state.cash)).toBe(true);
         expect(state.ingredients.every((stock) => stock.quantity >= 0)).toBe(true);
         expect(state.ingredientBatches.every((batch) => batch.quantity > 0)).toBe(true);
         expect(state.history.length).toBeLessThanOrEqual(14);
