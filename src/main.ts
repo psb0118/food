@@ -265,7 +265,7 @@ app.innerHTML = `
   <nav class="section-nav" aria-label="화면 전환">
     ${SCREEN_TABS.map(
       (tab) =>
-        `<a class="section-tab${tab.id === "today" ? " active" : ""}" href="#${tab.panelId}" data-screen-tab="${tab.id}" aria-controls="${tab.panelId}"${tab.id === "today" ? ' aria-current="page"' : ""}>${tab.label}</a>`,
+        `<a class="section-tab${tab.id === "store" ? " active" : ""}" href="#${tab.panelId}" data-screen-tab="${tab.id}" aria-controls="${tab.panelId}"${tab.id === "store" ? ' aria-current="page"' : ""}>${tab.label}</a>`,
     ).join("\n    ")}
   </nav>
   <main class="layout">
@@ -284,7 +284,7 @@ app.innerHTML = `
         <div id="riskPanelBody"></div>
       </section>
     </div>
-    <div class="screen screen-store" id="storeScreen" data-screen="store" hidden>
+    <div class="screen screen-store game-screen" id="storeScreen" data-screen="store" hidden>
       <section class="scene-card" id="sceneSection">
         <div class="scene-heading"><div>${eyebrow("매장 풍경")}<h2 id="sceneTitle">우리 식당</h2></div><span class="scene-caption" id="businessTypeCaption">나의 첫 번째 매장</span></div>
         <div class="scene-stage">
@@ -293,6 +293,7 @@ app.innerHTML = `
         </div>
         <div class="scene-foot"><span id="sceneSummary">직원 2명 · 시설 1단계</span><span>영업일 제 <b id="sceneDay">1</b>일</span></div>
       </section>
+      <aside class="store-hud-side" aria-label="매장 경영 정보">
       <section class="panel brand-panel" id="brandSection">
         <div class="section-heading"><div>${eyebrow("가게 이름값")}<h2>매장 등급과 브랜드 평판</h2></div><span class="grade-badge" id="storeGradeBadge">-</span></div>
         <div class="brand-summary">
@@ -304,6 +305,17 @@ app.innerHTML = `
         <p id="gradeNextText" class="hint">-</p>
         <div id="gradeList" class="grade-list"></div>
       </section>
+      <section class="panel store-shortcuts" aria-label="빠른 경영 메뉴">
+        <div class="section-heading"><div><h2>빠른 경영</h2></div></div>
+        <div class="store-shortcut-grid">
+          <a href="#menuList" class="store-shortcut"><strong>메뉴 관리</strong><small>가격 · 신메뉴</small></a>
+          <a href="#ingredientList" class="store-shortcut"><strong>재고·발주</strong><small>재료 · 거래처</small></a>
+          <a href="#staffList" class="store-shortcut"><strong>직원 관리</strong><small>채용 · 급여</small></a>
+          <a href="#facilityList" class="store-shortcut"><strong>시설 개선</strong><small>좌석 · 주방 · 인테리어</small></a>
+          <a href="#marketSection" class="store-shortcut"><strong>상권 정보</strong><small>수요 · 경쟁 · 이전</small></a>
+        </div>
+      </section>
+      </aside>
     </div>
     <div class="screen screen-goal" id="goalScreen" data-screen="goal" hidden>
       <section class="panel goal-panel" id="goalSection">
