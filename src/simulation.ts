@@ -301,6 +301,45 @@ export interface SupplyChainEvent {
   cost: number;
 }
 
+export interface ChainLogisticsTransfer {
+  storeIndex: number;
+  storeName: string;
+  ingredientId: IngredientId;
+  quantity: number;
+}
+
+export interface ChainLogisticsOrder {
+  supplierId: SupplierId;
+  ingredientId: IngredientId;
+  quantity: number;
+  unitPrice: number;
+  cost: number;
+  baseArrivesOn: number;
+  delayDays: number;
+  arrivesOn: number;
+}
+
+export interface ChainLogisticsReceipt {
+  ingredientId: IngredientId;
+  quantity: number;
+}
+
+export interface ChainLogisticsRecord {
+  transfers: ChainLogisticsTransfer[];
+  orders: ChainLogisticsOrder[];
+  received: ChainLogisticsReceipt[];
+  totalTransferred: number;
+  totalOrderCost: number;
+}
+
+export interface ChainLogisticsPreview {
+  transfers: ChainLogisticsTransfer[];
+  orders: ChainLogisticsOrder[];
+  totalTransferred: number;
+  totalOrderCost: number;
+  cashAfter: number;
+}
+
 export interface CompanyTotals {
   totalRevenue: number;
   totalNetProfit: number;
@@ -359,6 +398,7 @@ export interface DailyReport {
   logisticsCost?: number;
   eventCost?: number;
   supplyChainEvent?: SupplyChainEvent | null;
+  chainLogistics?: ChainLogisticsRecord | null;
 }
 
 export interface BusinessState {
@@ -405,6 +445,8 @@ export interface BusinessState {
   supplierContractId?: string | null;
   hqWarehouse?: IngredientStock[];
   hqAutoManage?: boolean;
+  chainLogisticsAuto?: boolean;
+  warehouseSupplierOrders?: SupplierOrder[];
   lastSupplyChainEvent?: SupplyChainEvent | null;
   companyTotals?: CompanyTotals;
 }
@@ -2125,6 +2167,8 @@ export function createInitialState(businessType: BusinessTypeId = "restaurant"):
     supplierContractId: null,
     hqWarehouse: INGREDIENTS.map((definition) => ({ id: definition.id, quantity: 0 })),
     hqAutoManage: false,
+    chainLogisticsAuto: false,
+    warehouseSupplierOrders: [],
     lastSupplyChainEvent: null,
     companyTotals: {
       totalRevenue: 0,
@@ -3000,6 +3044,15 @@ export function setHqAutoManage(state: BusinessState, enabled: boolean): { state
   return { state: { ...state, hqAutoManage: enabled }, updated: true };
 }
 
+export function setChainLogisticsAuto(
+  state: BusinessState,
+  enabled: boolean,
+): { state: BusinessState; updated: boolean; reason?: string } {
+  if (!state.headquarters.established) return { state, updated: false, reason: "본사를 먼저 설립해야 해요." };
+  if (typeof enabled !== "boolean") return { state, updated: false, reason: "자동 물류 설정이 올바르지 않아요." };
+  return { state: { ...state, chainLogisticsAuto: enabled }, updated: true };
+}
+
 export function signSupplierContract(
   state: BusinessState,
   supplierId: string,
@@ -3029,9 +3082,16 @@ export function buyToWarehouse(
   const definition = getIngredientDefinition(ingredientId);
   const requested = Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0;
   const current = getHqWarehouse(state).find((item) => item.id === ingredientId)?.quantity ?? 0;
+  const pendingIncoming = (state.warehouseSupplierOrders ?? [])
+    .filter((order) => order.ingredientId === ingredientId && order.status === "pending")
+    .reduce((sum, order) => sum + order.quantity, 0);
   const capacity = definition.capacity * 2;
   const unitCost = getIngredientUnitCost(state, ingredientId);
-  const purchased = Math.min(requested, Math.max(0, capacity - current), Math.floor(state.cash / unitCost));
+  const purchased = Math.min(
+    requested,
+    Math.max(0, capacity - current - pendingIncoming),
+    Math.floor(state.cash / unitCost),
+  );
   const cost = Math.round(purchased * unitCost * 100) / 100;
   if (purchased <= 0) return { state, purchased: 0, cost: 0, reason: "창고 공간이나 현금이 부족해요." };
   const hqWarehouse = getHqWarehouse(state).map((item) =>
@@ -3086,6 +3146,206 @@ export function transferWarehouseToStore(
     index === extraIndex ? updateStore(store) : store,
   );
   return { state: { ...state, hqWarehouse, extraBranches }, transferred };
+}
+
+function getChainStoreTarget(store: BusinessState, definition: IngredientDefinition, expectedUsage: number): number {
+  if (expectedUsage <= 0) return 0;
+  const rule = store.autoOrderRules.find((item) => item.ingredientId === definition.id);
+  const fallbackReorder = Math.min(definition.capacity, Math.max(10, Math.round((definition.capacity * 0.15) / 5) * 5));
+  const reorderPoint = rule?.reorderPoint ?? fallbackReorder;
+  const capacity = getIngredientCapacity(store, definition);
+  return Math.min(capacity, Math.ceil((reorderPoint + expectedUsage) / 5) * 5);
+}
+
+export function previewChainLogistics(state: BusinessState): ChainLogisticsPreview {
+  const empty: ChainLogisticsPreview = {
+    transfers: [],
+    orders: [],
+    totalTransferred: 0,
+    totalOrderCost: 0,
+    cashAfter: state.cash,
+  };
+  if (!state.headquarters.established) return empty;
+  const stores = getAllStores(state);
+  const usageByStore = stores.map((store) => getExpectedDailyUsage(store));
+  const warehouseQty = new Map(getHqWarehouse(state).map((item) => [item.id, item.quantity]));
+  const storeStock = stores.map(
+    (store) => new Map(INGREDIENTS.map((definition) => [definition.id, getStock(store, definition.id)])),
+  );
+  const storeIncoming = stores.map(
+    (store) =>
+      new Map(
+        INGREDIENTS.map((definition) => [
+          definition.id,
+          store.supplierOrders
+            .filter((order) => order.ingredientId === definition.id && order.status === "pending")
+            .reduce((sum, order) => sum + order.quantity, 0),
+        ]),
+      ),
+  );
+  const pendingWarehouse = new Map(
+    INGREDIENTS.map((definition) => [
+      definition.id,
+      (state.warehouseSupplierOrders ?? [])
+        .filter((order) => order.ingredientId === definition.id && order.status === "pending")
+        .reduce((sum, order) => sum + order.quantity, 0),
+    ]),
+  );
+  const transfers: ChainLogisticsTransfer[] = [];
+  for (const definition of INGREDIENTS) {
+    for (let index = 0; index < stores.length; index += 1) {
+      const store = stores[index];
+      const usage = usageByStore[index];
+      if (!store || !usage) continue;
+      const expected = usage.get(definition.id) ?? 0;
+      if (expected <= 0) continue;
+      const target = getChainStoreTarget(store, definition, expected);
+      const stock = storeStock[index]?.get(definition.id) ?? 0;
+      if (stock >= target) continue;
+      const capacity = getIngredientCapacity(store, definition);
+      const incoming = storeIncoming[index]?.get(definition.id) ?? 0;
+      const room = Math.max(0, capacity - stock - incoming);
+      const available = warehouseQty.get(definition.id) ?? 0;
+      const quantity = Math.floor(Math.min(target - stock, room, available));
+      if (quantity <= 0) continue;
+      transfers.push({ storeIndex: index, storeName: store.businessName, ingredientId: definition.id, quantity });
+      warehouseQty.set(definition.id, available - quantity);
+      storeStock[index]?.set(definition.id, stock + quantity);
+    }
+  }
+  let cash = state.cash;
+  const orders: ChainLogisticsOrder[] = [];
+  for (const definition of INGREDIENTS) {
+    let chainTarget = 0;
+    for (let index = 0; index < stores.length; index += 1) {
+      const store = stores[index];
+      const usage = usageByStore[index];
+      if (!store || !usage) continue;
+      const expected = usage.get(definition.id) ?? 0;
+      if (expected > 0) chainTarget += getChainStoreTarget(store, definition, expected);
+    }
+    if (chainTarget <= 0) continue;
+    let chainStock = (warehouseQty.get(definition.id) ?? 0) + (pendingWarehouse.get(definition.id) ?? 0);
+    for (let index = 0; index < stores.length; index += 1) {
+      chainStock += (storeStock[index]?.get(definition.id) ?? 0) + (storeIncoming[index]?.get(definition.id) ?? 0);
+    }
+    const deficit = Math.ceil(chainTarget - chainStock);
+    if (deficit <= 0) continue;
+    const warehouseCapacity = definition.capacity * 2;
+    const warehouseRoom = Math.max(
+      0,
+      warehouseCapacity - (warehouseQty.get(definition.id) ?? 0) - (pendingWarehouse.get(definition.id) ?? 0),
+    );
+    const requested = Math.min(deficit, Math.floor(warehouseRoom));
+    if (requested <= 0) continue;
+    const supplier = SUPPLIERS.find((item) => item.id === definition.supplierId);
+    if (!supplier) continue;
+    const supplierState = state.suppliers.find((item) => item.supplierId === supplier.id);
+    const listedPrice = supplierState?.unitPrice ?? supplier.unitPrice;
+    const unitPrice =
+      Math.round(
+        listedPrice * Math.max(0.5, 1 - getPurchaseDiscount(state) - getSupplierContractDiscount(state, supplier.id)) * 100,
+      ) / 100;
+    const affordable = unitPrice > 0 ? Math.floor(cash / unitPrice) : requested;
+    let quantity = Math.min(requested, affordable);
+    let cost = Math.round(quantity * unitPrice * 100) / 100;
+    while (quantity > 0 && cost > cash) {
+      quantity -= 1;
+      cost = Math.round(quantity * unitPrice * 100) / 100;
+    }
+    if (quantity <= 0) continue;
+    const supplierIndex = Math.max(0, SUPPLIERS.findIndex((item) => item.id === supplier.id));
+    const reliability = supplierState?.reliability ?? supplier.reliability;
+    const delayDays = calculateDelayDays(reliability, supplierIndex, state.day);
+    const deliveryDays = Math.max(1, supplier.deliveryDays - getLogisticsLevel(state).deliverySpeedup);
+    const baseArrivesOn = state.day + deliveryDays;
+    const arrivesOn = baseArrivesOn + delayDays;
+    cash = Math.round((cash - cost) * 100) / 100;
+    orders.push({
+      supplierId: supplier.id,
+      ingredientId: definition.id,
+      quantity,
+      unitPrice,
+      cost,
+      baseArrivesOn,
+      delayDays,
+      arrivesOn,
+    });
+    pendingWarehouse.set(definition.id, (pendingWarehouse.get(definition.id) ?? 0) + quantity);
+  }
+  return {
+    transfers,
+    orders,
+    totalTransferred: transfers.reduce((sum, item) => sum + item.quantity, 0),
+    totalOrderCost: Math.round(orders.reduce((sum, item) => sum + item.cost, 0) * 100) / 100,
+    cashAfter: Math.round(cash * 100) / 100,
+  };
+}
+
+function applyChainLogisticsStart(state: BusinessState): {
+  state: BusinessState;
+  record: ChainLogisticsRecord | null;
+} {
+  const existingOrders = state.warehouseSupplierOrders ?? [];
+  const dueOrders = existingOrders.filter((order) => order.status === "pending" && order.arrivesOn <= state.day);
+  let working = state;
+  const received: ChainLogisticsReceipt[] = [];
+  if (dueOrders.length > 0) {
+    const warehouse = getHqWarehouse(state);
+    for (const order of dueOrders) {
+      const item = warehouse.find((entry) => entry.id === order.ingredientId);
+      if (item) item.quantity += order.quantity;
+      received.push({ ingredientId: order.ingredientId, quantity: order.quantity });
+    }
+    const updatedOrders = existingOrders.map((order) =>
+      dueOrders.some((delivered) => delivered.id === order.id)
+        ? { ...order, status: "delivered" as const }
+        : order,
+    );
+    working = { ...state, hqWarehouse: warehouse, warehouseSupplierOrders: updatedOrders };
+  }
+  const transfers: ChainLogisticsTransfer[] = [];
+  const orders: ChainLogisticsOrder[] = [];
+  if (working.chainLogisticsAuto && working.headquarters.established) {
+    const plan = previewChainLogistics(working);
+    for (const transfer of plan.transfers) {
+      const moved = transferWarehouseToStore(working, transfer.storeIndex, transfer.ingredientId, transfer.quantity);
+      if (moved.transferred <= 0) continue;
+      working = moved.state;
+      transfers.push({ ...transfer, quantity: moved.transferred });
+    }
+    if (plan.orders.length > 0) {
+      const currentOrders = working.warehouseSupplierOrders ?? [];
+      const newOrders: SupplierOrder[] = plan.orders.map((order, index) => ({
+        id: `warehouse-order-${working.day}-${order.ingredientId}-${currentOrders.length + index + 1}`,
+        supplierId: order.supplierId,
+        ingredientId: order.ingredientId,
+        quantity: order.quantity,
+        unitPrice: order.unitPrice,
+        totalCost: order.cost,
+        orderedOn: working.day,
+        baseArrivesOn: order.baseArrivesOn,
+        delayDays: order.delayDays,
+        arrivesOn: order.arrivesOn,
+        status: "pending",
+      }));
+      orders.push(...plan.orders);
+      working = {
+        ...working,
+        cash: Math.round((working.cash - plan.totalOrderCost) * 100) / 100,
+        warehouseSupplierOrders: [...currentOrders, ...newOrders],
+      };
+    }
+  }
+  const totalTransferred = transfers.reduce((sum, item) => sum + item.quantity, 0);
+  const totalOrderCost = Math.round(orders.reduce((sum, item) => sum + item.cost, 0) * 100) / 100;
+  if (transfers.length === 0 && orders.length === 0 && received.length === 0) {
+    return { state: working, record: null };
+  }
+  return {
+    state: working,
+    record: { transfers, orders, received, totalTransferred, totalOrderCost },
+  };
 }
 
 export function getPurchaseDiscount(state: BusinessState): number {
@@ -3842,6 +4102,8 @@ function createSecondBranchState(
     supplierContractId: null,
     hqWarehouse: INGREDIENTS.map((definition) => ({ id: definition.id, quantity: 0 })),
     hqAutoManage: false,
+    chainLogisticsAuto: false,
+    warehouseSupplierOrders: [],
     lastSupplyChainEvent: null,
     companyTotals: undefined,
   };
@@ -4725,6 +4987,7 @@ function runSingleBusinessDay(state: BusinessState, applyCompanyEffects = true):
     logisticsCost,
     eventCost,
     supplyChainEvent,
+    chainLogistics: null,
   };
 
   return {
@@ -4780,23 +5043,31 @@ function applyDailyCompanyTotals(
 
 export function runBusinessDay(state: BusinessState): BusinessState {
   if (state.closedOn !== null) return state;
-  const mainYesterday = captureStoreSettings(state);
-  const previousTotals = getCompanyTotals(state);
-  const branches = getBranches(state);
+  const chainStart = applyChainLogisticsStart(state);
+  const startingState = chainStart.state;
+  const chainRecord = chainStart.record;
+  const mainYesterday = captureStoreSettings(startingState);
+  const previousTotals = getCompanyTotals(startingState);
+  const branches = getBranches(startingState);
   if (branches.length === 0) {
-    const single = runSingleBusinessDay(state, true);
+    const single = runSingleBusinessDay(startingState, true);
     const singleReport = single.history[0];
-    const withTotals = singleReport ? applyDailyCompanyTotals(single, previousTotals, [singleReport]) : single;
+    if (!singleReport) return { ...single, yesterdaySettings: mainYesterday };
+    const reportWithChain = chainRecord ? { ...singleReport, chainLogistics: chainRecord } : singleReport;
+    const withReport = chainRecord
+      ? { ...single, history: [reportWithChain, ...single.history.slice(1)] }
+      : single;
+    const withTotals = applyDailyCompanyTotals(withReport, previousTotals, [reportWithChain]);
     return { ...withTotals, yesterdaySettings: mainYesterday };
   }
   const branchYesterdays = branches.map((branch) => captureStoreSettings(branch));
-  const autoRepayEnabled = state.finance.autoRepay;
+  const autoRepayEnabled = startingState.finance.autoRepay;
   const mainNext = runSingleBusinessDay(
     {
-      ...state,
+      ...startingState,
       secondBranch: null,
       extraBranches: [],
-      finance: { ...state.finance, autoRepay: false },
+      finance: { ...startingState.finance, autoRepay: false },
     },
     true,
   );
@@ -4807,9 +5078,11 @@ export function runBusinessDay(state: BusinessState): BusinessState {
     const branchInput: BusinessState = {
       ...branch,
       cash: runningCash,
-      headquarters: { ...state.headquarters },
-      macro: { ...state.macro },
-      hqAutoManage: state.hqAutoManage,
+      headquarters: { ...startingState.headquarters },
+      macro: { ...startingState.macro },
+      hqAutoManage: startingState.hqAutoManage,
+      chainLogisticsAuto: false,
+      warehouseSupplierOrders: [],
       secondBranch: null,
       extraBranches: [],
       companyTotals: undefined,
@@ -4845,9 +5118,9 @@ export function runBusinessDay(state: BusinessState): BusinessState {
     }
   }
   finalCash = Math.round(finalCash * 100) / 100;
-  const cashShortageDays = finalCash < 0 ? state.cashShortageDays + 1 : 0;
+  const cashShortageDays = finalCash < 0 ? startingState.cashShortageDays + 1 : 0;
   const closedOn =
-    finalCash < 0 && cashShortageDays >= BANKRUPTCY_POLICY.maxNegativeCashDays ? state.day : null;
+    finalCash < 0 && cashShortageDays >= BANKRUPTCY_POLICY.maxNegativeCashDays ? startingState.day : null;
   const storedBranches = branchNexts.map((branchNext, index) => ({
     ...branchNext,
     cash: 0,
@@ -4900,6 +5173,7 @@ export function runBusinessDay(state: BusinessState): BusinessState {
     loanRepayment,
     netCashFlow: combinedNetCashFlow,
     branchResults,
+    chainLogistics: chainRecord,
   };
   const nextState: BusinessState = {
     ...mainNext,

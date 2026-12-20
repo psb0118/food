@@ -9,7 +9,7 @@ import {
 } from "./simulation";
 
 export const SAVE_STORAGE_KEY = "everworld-business-save";
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 
 export interface SaveEnvelope {
   version: number;
@@ -300,6 +300,27 @@ function addCompanyTotalsFromHistory(state: unknown): unknown {
   };
 }
 
+function addChainLogisticsFields(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const next: Record<string, unknown> = {
+    ...value,
+    chainLogisticsAuto: typeof value.chainLogisticsAuto === "boolean" ? value.chainLogisticsAuto : false,
+    warehouseSupplierOrders: Array.isArray(value.warehouseSupplierOrders) ? value.warehouseSupplierOrders : [],
+    history: Array.isArray(value.history)
+      ? value.history.map((report) =>
+          isRecord(report)
+            ? { ...report, chainLogistics: report.chainLogistics === undefined ? null : report.chainLogistics }
+            : report,
+        )
+      : value.history,
+  };
+  if (isRecord(value.secondBranch)) next.secondBranch = addChainLogisticsFields(value.secondBranch);
+  if (Array.isArray(value.extraBranches)) {
+    next.extraBranches = value.extraBranches.map((branch) => addChainLogisticsFields(branch));
+  }
+  return next;
+}
+
 const SAVE_MIGRATIONS: Readonly<Record<number, SaveMigration>> = {
   1: (data) => ({ ...data, version: 2, state: addCashRiskFields(data.state) }),
   2: (data) => ({ ...data, version: 3, state: addYesterdaySettings(data.state) }),
@@ -310,6 +331,7 @@ const SAVE_MIGRATIONS: Readonly<Record<number, SaveMigration>> = {
     version: 6,
     state: addCompanyTotalsFromHistory(addChainStateFields(data.state, true)),
   }),
+  6: (data) => ({ ...data, version: 7, state: addChainLogisticsFields(data.state) }),
 };
 
 const businessTypeIds = new Set<string>(BUSINESS_TYPES.map((item) => item.id));
@@ -501,6 +523,59 @@ function isCompanyTotals(value: unknown): value is Record<string, unknown> {
   );
 }
 
+function isChainLogisticsOrder(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.supplierId === "string" &&
+    supplierIds.has(value.supplierId) &&
+    typeof value.ingredientId === "string" &&
+    ingredientIds.has(value.ingredientId) &&
+    isFiniteNumber(value.quantity) &&
+    value.quantity > 0 &&
+    isFiniteNumber(value.unitPrice) &&
+    value.unitPrice >= 0 &&
+    isFiniteNumber(value.cost) &&
+    value.cost >= 0 &&
+    isFiniteNumber(value.baseArrivesOn) &&
+    isFiniteNumber(value.delayDays) &&
+    isFiniteNumber(value.arrivesOn)
+  );
+}
+
+function isChainLogisticsRecord(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.transfers) &&
+    value.transfers.every(
+      (transfer) =>
+        isRecord(transfer) &&
+        isFiniteNumber(transfer.storeIndex) &&
+        Number.isInteger(transfer.storeIndex) &&
+        transfer.storeIndex >= 0 &&
+        isString(transfer.storeName) &&
+        typeof transfer.ingredientId === "string" &&
+        ingredientIds.has(transfer.ingredientId) &&
+        isFiniteNumber(transfer.quantity) &&
+        transfer.quantity > 0,
+    ) &&
+    Array.isArray(value.orders) &&
+    value.orders.every(isChainLogisticsOrder) &&
+    Array.isArray(value.received) &&
+    value.received.every(
+      (receipt) =>
+        isRecord(receipt) &&
+        typeof receipt.ingredientId === "string" &&
+        ingredientIds.has(receipt.ingredientId) &&
+        isFiniteNumber(receipt.quantity) &&
+        receipt.quantity > 0,
+    ) &&
+    isFiniteNumber(value.totalTransferred) &&
+    value.totalTransferred >= 0 &&
+    isFiniteNumber(value.totalOrderCost) &&
+    value.totalOrderCost >= 0
+  );
+}
+
 function isWarehouseStock(value: unknown): boolean {
   if (!Array.isArray(value) || value.length !== INGREDIENTS.length) return false;
   const seen = new Set<string>();
@@ -666,7 +741,8 @@ function isDailyReport(value: unknown): boolean {
     value.logisticsCost < 0 ||
     !isFiniteNumber(value.eventCost) ||
     value.eventCost < 0 ||
-    (value.supplyChainEvent !== null && !isSupplyChainEvent(value.supplyChainEvent))
+    (value.supplyChainEvent !== null && !isSupplyChainEvent(value.supplyChainEvent)) ||
+    (value.chainLogistics !== null && !isChainLogisticsRecord(value.chainLogistics))
   ) {
     return false;
   }
@@ -782,6 +858,9 @@ function isBusinessState(value: unknown, depth = 0): value is BusinessState {
       (isRecord(value.headquarters) && value.headquarters.established === true)) &&
     isWarehouseStock(value.hqWarehouse) &&
     typeof value.hqAutoManage === "boolean" &&
+    typeof value.chainLogisticsAuto === "boolean" &&
+    Array.isArray(value.warehouseSupplierOrders) &&
+    value.warehouseSupplierOrders.every(isSupplierOrder) &&
     (value.lastSupplyChainEvent === null || isSupplyChainEvent(value.lastSupplyChainEvent)) &&
     (depth === 0
       ? isCompanyTotals(value.companyTotals)

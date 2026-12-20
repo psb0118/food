@@ -77,6 +77,8 @@ import {
   hireEmployee,
   hireManager,
   openAdditionalBranch,
+  previewChainLogistics,
+  setChainLogisticsAuto,
   setHqAutoManage,
   signSupplierContract,
   transferWarehouseToStore,
@@ -915,6 +917,40 @@ function renderReport(report: DailyReport): string {
         .join(" · ")
     : "오늘 도착한 납품 없음";
   expansionFacts.push({ label: "납품", value: deliveryLabel });
+  const chainLogistics = report.chainLogistics ?? null;
+  if (chainLogistics) {
+    if (chainLogistics.transfers.length) {
+      const transferLabel = chainLogistics.transfers
+        .map((transfer) => {
+          const storeLabel = transfer.storeIndex === 0 ? "본점" : `${transfer.storeIndex + 1}호점`;
+          return `${storeLabel} ${getModuleIngredientName(state.businessType, transfer.ingredientId)} ${transfer.quantity}${getModuleIngredientUnit(state.businessType, transfer.ingredientId)}`;
+        })
+        .join(" · ");
+      expansionFacts.push({ label: "체인 자동 이동", value: escapeHtml(transferLabel) });
+    }
+    if (chainLogistics.orders.length) {
+      const chainOrderLabel = chainLogistics.orders
+        .map((order) => {
+          const ingredientName = getModuleIngredientName(state.businessType, order.ingredientId);
+          const ingredientUnit = getModuleIngredientUnit(state.businessType, order.ingredientId);
+          return `${getModuleSupplierName(state.businessType, order.supplierId)} ${ingredientName} ${order.quantity}${ingredientUnit} · ${order.arrivesOn}일차 도착 · ${money(order.cost)}`;
+        })
+        .join(" · ");
+      expansionFacts.push({
+        label: "체인 자동 발주",
+        value: `${money(chainLogistics.totalOrderCost)} · ${escapeHtml(chainOrderLabel)}`,
+      });
+    }
+    if (chainLogistics.received.length) {
+      const receivedLabel = chainLogistics.received
+        .map(
+          (receipt) =>
+            `${getModuleIngredientName(state.businessType, receipt.ingredientId)} ${receipt.quantity}${getModuleIngredientUnit(state.businessType, receipt.ingredientId)}`,
+        )
+        .join(" · ");
+      expansionFacts.push({ label: "공동 창고 입고", value: escapeHtml(receivedLabel) });
+    }
+  }
   const autoOrders = report.autoOrders ?? [];
   if (autoOrders.length) {
     const autoOrderLabel = autoOrders
@@ -1236,6 +1272,33 @@ function renderHqPanel(): string {
     .filter((item) => item.quantity > 0)
     .map((item) => `${getModuleIngredientName(state.businessType, item.id)} ${item.quantity}`)
     .join(" · ") || "창고가 비어 있어요.";
+  const chainPlan = previewChainLogistics(state);
+  const pendingWhOrders = (state.warehouseSupplierOrders ?? []).filter((order) => order.status === "pending");
+  const chainStoreLabel = (index: number): string => (index === 0 ? "본점" : `${index + 1}호점`);
+  const chainTransferText = chainPlan.transfers.length
+    ? chainPlan.transfers
+        .map(
+          (transfer) =>
+            `${chainStoreLabel(transfer.storeIndex)} ${getModuleIngredientName(state.businessType, transfer.ingredientId)} ${transfer.quantity}${getModuleIngredientUnit(state.businessType, transfer.ingredientId)}`,
+        )
+        .join(" · ")
+    : "자동 이동 없음";
+  const chainOrderText = chainPlan.orders.length
+    ? chainPlan.orders
+        .map(
+          (order) =>
+            `${getModuleSupplierName(state.businessType, order.supplierId)} ${getModuleIngredientName(state.businessType, order.ingredientId)} ${order.quantity}${getModuleIngredientUnit(state.businessType, order.ingredientId)} · ${order.arrivesOn}일차 도착 · ${money(order.cost)}`,
+        )
+        .join(" · ")
+    : "자동 발주 없음";
+  const pendingWhText = pendingWhOrders.length
+    ? pendingWhOrders
+        .map(
+          (order) =>
+            `${getModuleIngredientName(state.businessType, order.ingredientId)} ${order.quantity}${getModuleIngredientUnit(state.businessType, order.ingredientId)} · ${order.arrivesOn}일차`,
+        )
+        .join(" · ")
+    : "";
   return `
     <div class="hq-summary">
       <div><small>오늘 절감</small><strong>${money(latest?.hqDiscountSaved ?? 0)}</strong></div>
@@ -1251,6 +1314,15 @@ function renderHqPanel(): string {
       <button class="buy-button" data-upgrade-logistics ${next ? "" : "disabled"} title="${next ? "" : "물류 시설이 이미 최고 단계예요."}">${next ? `${escapeHtml(next.name)} 투자 · ${money(next.upgradeCost)}` : "최고 단계"}</button>
     </div>
     <label class="toggle-row"><input type="checkbox" data-toggle-hq-auto ${state.hqAutoManage ? "checked" : ""}><span><b>체인 통합 자동 운영</b><small>${state.hqAutoManage ? "모든 매장의 청소·임박 할인·긴급 조정을 자동 처리해요." : "켜면 본사가 모든 매장의 반복 운영을 대신해요."}</small></span></label>
+    <div class="hq-card">
+      <div class="branch-top"><strong>체인 물류 자동화</strong><span>${state.chainLogisticsAuto ? "자동 실행 중" : "꺼짐"}</span></div>
+      <label class="toggle-row"><input type="checkbox" data-toggle-chain-logistics ${state.chainLogisticsAuto ? "checked" : ""}><span><b>창고·매장 자동 보충</b><small>${state.chainLogisticsAuto ? "하루 영업 시작 시 창고 입고, 부족 매장 이동, 자동 발주를 처리해요." : "켜면 공동 창고와 부족한 매장 재고를 본사가 자동으로 채워요."}</small></span></label>
+      <div class="branch-top"><strong>실행 전 미리보기</strong><span>예상 발주비 ${money(chainPlan.totalOrderCost)} · 이동 ${chainPlan.totalTransferred}개</span></div>
+      <small>매장 이동: ${escapeHtml(chainTransferText)}</small>
+      <small>자동 발주: ${escapeHtml(chainOrderText)}</small>
+      <small>발주 후 예상 현금 ${money(chainPlan.cashAfter)}</small>
+      ${pendingWhText ? `<small class="hint">창고 입고 예정: ${escapeHtml(pendingWhText)}</small>` : ""}
+    </div>
     <div class="hq-card">
       <div class="branch-top"><strong>공동 창고</strong><span>${stores.length}개 매장 공유</span></div>
       <small>${warehouseText}</small>
@@ -2370,6 +2442,14 @@ $("#hqPanel").addEventListener("click", (event) => {
     const result = setHqAutoManage(state, autoToggle.checked);
     state = result.state;
     if (!result.updated) showMessage(result.reason ?? "자동 운영을 바꿀 수 없어요.");
+    render();
+    return;
+  }
+  const chainLogisticsToggle = target.closest<HTMLInputElement>("[data-toggle-chain-logistics]");
+  if (chainLogisticsToggle) {
+    const result = setChainLogisticsAuto(state, chainLogisticsToggle.checked);
+    state = result.state;
+    if (!result.updated) showMessage(result.reason ?? "자동 물류 설정을 바꿀 수 없어요.");
     render();
     return;
   }

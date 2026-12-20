@@ -226,7 +226,7 @@ describe("save data", () => {
       }),
     );
 
-    expect(SAVE_VERSION).toBe(6);
+    expect(SAVE_VERSION).toBe(7);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.state.cashShortageDays).toBe(0);
@@ -455,6 +455,28 @@ describe("save data", () => {
     if (kept.ok) expect(kept.state.companyTotals).toEqual(keptTotals.companyTotals);
   });
 
+  it("migrates version 6 saves with chain logistics defaults", () => {
+    const state = runBusinessDay(createInitialState("restaurant"));
+    const legacyState: Record<string, unknown> = { ...state };
+    delete legacyState.chainLogisticsAuto;
+    delete legacyState.warehouseSupplierOrders;
+    legacyState.history = state.history.map((report) => {
+      const copy = { ...report } as Record<string, unknown>;
+      delete copy.chainLogistics;
+      return copy;
+    });
+    const parsed = parseSave(
+      JSON.stringify({ version: 6, savedAt: "2026-12-19T01:00:00.000Z", state: legacyState }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.state.chainLogisticsAuto).toBe(false);
+      expect(parsed.state.warehouseSupplierOrders).toEqual([]);
+      expect(parsed.state.history[0]?.chainLogistics).toBeNull();
+      expect(parseSave(serializeSave(parsed.state)).ok).toBe(true);
+    }
+  });
+
   it("rejects invalid new chain fields and report fields", () => {
     const state = runBusinessDay(createInitialState("restaurant"));
     const report = state.history[0];
@@ -475,6 +497,39 @@ describe("save data", () => {
       { ...state, history: [{ ...report, hqDiscountSaved: -1 }] },
       { ...state, history: [{ ...report, logisticsCost: "50" }] },
       { ...state, history: [{ ...report, supplyChainEvent: { id: "broken" } }] },
+      { ...state, chainLogisticsAuto: "yes" },
+      { ...state, warehouseSupplierOrders: "broken" },
+      { ...state, warehouseSupplierOrders: [{ id: "broken" }] },
+      {
+        ...state,
+        history: [
+          {
+            ...report,
+            chainLogistics: {
+              transfers: [{ storeIndex: -1, storeName: "본점", ingredientId: "rice", quantity: 1 }],
+              orders: [],
+              received: [],
+              totalTransferred: 1,
+              totalOrderCost: 0,
+            },
+          },
+        ],
+      },
+      {
+        ...state,
+        history: [
+          {
+            ...report,
+            chainLogistics: {
+              transfers: [],
+              orders: [{ supplierId: "unknown", ingredientId: "rice", quantity: 1, unitPrice: 1, cost: 1, baseArrivesOn: 1, delayDays: 0, arrivesOn: 1 }],
+              received: [],
+              totalTransferred: 0,
+              totalOrderCost: 1,
+            },
+          },
+        ],
+      },
     ];
     for (const stateValue of invalidStates) {
       expect(

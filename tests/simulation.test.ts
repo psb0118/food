@@ -124,6 +124,8 @@ import {
   getLogisticsDailyCost,
   getLogisticsTotalInvested,
   openAdditionalBranch,
+  previewChainLogistics,
+  setChainLogisticsAuto,
   setHqAutoManage,
   signSupplierContract,
   transferWarehouseToStore,
@@ -1891,6 +1893,115 @@ describe("chain growth, shared warehouse, contracts, events, and dashboards", ()
     expect(dayFive.history[0].supplyChainEvent?.day).toBe(5);
     expect(dayFive.history[0].eventCost).toBe(300);
     expect(dayFive.lastSupplyChainEvent?.day).toBe(5);
+  });
+});
+
+describe("chain logistics automation", () => {
+  function createEmptyChainState(): BusinessState {
+    let state = openSecondBranch(createInitialState("restaurant"), "station").state;
+    state = establishHeadquarters(state).state;
+    const zeroIngredients = INGREDIENTS.map((definition) => ({ id: definition.id, quantity: 0 }));
+    return {
+      ...state,
+      cash: 5_000_000,
+      ingredientBatches: [],
+      ingredients: zeroIngredients,
+      supplierOrders: [],
+      hqWarehouse: zeroIngredients,
+      warehouseSupplierOrders: [],
+      chainLogisticsAuto: true,
+      secondBranch: state.secondBranch
+        ? {
+            ...state.secondBranch,
+            ingredientBatches: [],
+            ingredients: zeroIngredients,
+            supplierOrders: [],
+          }
+        : null,
+    };
+  }
+
+  it("requires headquarters and toggles chain logistics automation", () => {
+    const beforeHq = openSecondBranch(createInitialState("restaurant"), "station").state;
+    expect(setChainLogisticsAuto(beforeHq, true).updated).toBe(false);
+    const hq = establishHeadquarters(beforeHq).state;
+    const enabled = setChainLogisticsAuto(hq, true);
+    expect(enabled.updated).toBe(true);
+    expect(enabled.state.chainLogisticsAuto).toBe(true);
+    expect(setChainLogisticsAuto(enabled.state, false).state.chainLogisticsAuto).toBe(false);
+  });
+
+  it("previews automatic warehouse orders and records them in the daily report", () => {
+    const base = createEmptyChainState();
+    const preview = previewChainLogistics(base);
+    expect(preview.transfers).toHaveLength(0);
+    expect(preview.orders.length).toBeGreaterThan(0);
+    expect(preview.totalOrderCost).toBeGreaterThan(0);
+    expect(preview.cashAfter).toBeCloseTo(base.cash - preview.totalOrderCost, 5);
+    expect(base.warehouseSupplierOrders).toEqual([]);
+    expect(base.cash).toBe(5_000_000);
+
+    const firstOrder = preview.orders[0]!;
+    const contractBase = { ...base, supplierContractId: firstOrder.supplierId };
+    const contractPreview = previewChainLogistics(contractBase);
+    const contractOrder = contractPreview.orders.find((order) => order.ingredientId === firstOrder.ingredientId);
+    expect(contractOrder).toBeDefined();
+    expect(contractOrder!.unitPrice).toBeLessThanOrEqual(firstOrder.unitPrice);
+
+    const ran = runBusinessDay(base);
+    const report = ran.history[0];
+    expect(report?.chainLogistics?.orders.length).toBe(preview.orders.length);
+    expect(report?.chainLogistics?.totalOrderCost).toBeCloseTo(preview.totalOrderCost, 5);
+    expect(report?.chainLogistics?.transfers).toEqual([]);
+    expect(ran.warehouseSupplierOrders?.length).toBe(preview.orders.length);
+    const pending = ran.warehouseSupplierOrders?.filter((order) => order.status === "pending") ?? [];
+    expect(pending.length).toBe(preview.orders.length);
+    expect(pending.reduce((sum, order) => sum + order.totalCost, 0)).toBeCloseTo(preview.totalOrderCost, 5);
+
+    const withoutAuto = { ...base, chainLogisticsAuto: false };
+    const disabledDay = runBusinessDay(withoutAuto);
+    expect(disabledDay.history[0]?.chainLogistics).toBeNull();
+    expect(disabledDay.warehouseSupplierOrders).toEqual([]);
+  });
+
+  it("moves shared warehouse stock to low stores automatically", () => {
+    const base = createEmptyChainState();
+    const stocked: BusinessState = {
+      ...base,
+      chainLogisticsAuto: false,
+      hqWarehouse: INGREDIENTS.map((definition) => ({ id: definition.id, quantity: definition.capacity * 2 })),
+    };
+    const preview = previewChainLogistics(stocked);
+    expect(preview.transfers.length).toBeGreaterThan(0);
+    expect(preview.totalTransferred).toBeGreaterThan(0);
+    expect(preview.orders).toHaveLength(0);
+
+    const ran = runBusinessDay({ ...stocked, chainLogisticsAuto: true });
+    const report = ran.history[0];
+    expect(report?.chainLogistics?.transfers.length).toBe(preview.transfers.length);
+    expect(report?.chainLogistics?.totalTransferred).toBe(preview.totalTransferred);
+    expect(report?.chainLogistics?.orders).toHaveLength(0);
+    const warehouseBefore = stocked.hqWarehouse?.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+    const warehouseAfter = ran.hqWarehouse?.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+    expect(warehouseBefore - warehouseAfter).toBe(preview.totalTransferred);
+  });
+
+  it("receives warehouse orders on their arrival day and records the receipt", () => {
+    const base = createEmptyChainState();
+    const placed = runBusinessDay(base);
+    expect(placed.warehouseSupplierOrders?.length ?? 0).toBeGreaterThan(0);
+    let current: BusinessState = { ...placed, chainLogisticsAuto: false };
+    let receiptReport = null;
+    for (let i = 0; i < 8 && !receiptReport; i += 1) {
+      current = runBusinessDay(current);
+      const report = current.history[0];
+      if (report?.chainLogistics?.received.length) receiptReport = report.chainLogistics;
+    }
+    expect(receiptReport).not.toBeNull();
+    expect(receiptReport!.received.length).toBeGreaterThan(0);
+    const receiptQuantity = receiptReport!.received.reduce((sum, item) => sum + item.quantity, 0);
+    const warehouseQuantity = getHqWarehouse(current).reduce((sum, item) => sum + item.quantity, 0);
+    expect(warehouseQuantity).toBeGreaterThanOrEqual(receiptQuantity);
   });
 });
 
