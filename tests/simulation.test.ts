@@ -1550,6 +1550,30 @@ describe("second store and branch profit and loss", () => {
     expect(dayTwo.cash).toBe(branchReportTwo.cashAfter);
   });
 
+  it("includes second store operating cash flow in net cash flow", () => {
+    const initial = createInitialState();
+    const opened = openSecondBranch(initial, "station").state;
+    const beforeCash = opened.cash;
+    const next = runBusinessDay(opened);
+    const report = next.history[0];
+    const branch = next.secondBranch;
+    if (!report || !branch) throw new Error("missing branch results");
+    const branchReport = branch.history[0];
+    if (!branchReport) throw new Error("missing branch report");
+    const mainOnly = runBusinessDay({ ...opened, secondBranch: null });
+    const mainReport = mainOnly.history[0];
+    if (!mainReport) throw new Error("missing main report");
+    expect(branchReport.operatingCashFlow).toBeGreaterThan(0);
+    expect(report.operatingCashFlow).toBeCloseTo(
+      mainReport.operatingCashFlow + branchReport.operatingCashFlow,
+      5,
+    );
+    expect(report.operatingCashFlow).toBeGreaterThan(mainReport.operatingCashFlow);
+    expect(report.netCashFlow).toBeCloseTo(next.cash - beforeCash, 5);
+    expect(report.cashAfter - beforeCash).toBeCloseTo(report.netCashFlow, 5);
+    expect(report.netCashFlow).toBeCloseTo(report.operatingCashFlow - report.loanRepayment, 5);
+  });
+
   it("adds second store tax to the parent's cumulative tax paid", () => {
     const initial = createInitialState();
     const opened = openSecondBranch(initial, "station").state;
@@ -1979,10 +2003,15 @@ describe("loans, interest, tax, and cash flow management", () => {
     expect(profitNext.finance.autoRepay).toBe(true);
     expect(profitNext.finance.loan?.principal ?? 0).toBeCloseTo(2000 - profitRepayment, 5);
     expect(profitReport.netCashFlow).toBeCloseTo(profitReport.operatingCashFlow - profitRepayment, 5);
-    const mainOnlyCash = profitScenario.cash + profitReport.operatingCashFlow;
+    expect(profitReport.netCashFlow).toBeCloseTo(profitNext.cash - profitScenario.cash, 5);
+    const mainOnlyBaseline = runBusinessDay({
+      ...profitScenario,
+      secondBranch: null,
+      finance: { ...profitScenario.finance, autoRepay: false },
+    });
     const mainOnlyRepayment = Math.min(
       2000,
-      Math.round(Math.max(0, mainOnlyCash - FINANCE_POLICY.autoRepayReserve) * 100) / 100,
+      Math.round(Math.max(0, mainOnlyBaseline.cash - FINANCE_POLICY.autoRepayReserve) * 100) / 100,
     );
     expect(profitRepayment).toBeGreaterThan(mainOnlyRepayment);
 
@@ -2014,7 +2043,12 @@ describe("loans, interest, tax, and cash flow management", () => {
     const lossNext = runBusinessDay(lossScenario);
     const lossReport = lossNext.history[0];
     const branchCashFlow = lossNext.secondBranch?.history[0]?.operatingCashFlow ?? 0;
-    const oldMainOnlyCash = lossScenario.cash + lossReport.operatingCashFlow;
+    const lossMainOnlyBaseline = runBusinessDay({
+      ...lossScenario,
+      secondBranch: null,
+      finance: { ...lossScenario.finance, autoRepay: false },
+    });
+    const oldMainOnlyCash = lossMainOnlyBaseline.cash;
     const oldRepayment = Math.min(
       3000,
       Math.round(Math.max(0, oldMainOnlyCash - FINANCE_POLICY.autoRepayReserve) * 100) / 100,
@@ -2024,6 +2058,8 @@ describe("loans, interest, tax, and cash flow management", () => {
     expect(lossNext.cash).toBeCloseTo(lossBaseline.cash - lossRepayment, 5);
     expect(lossNext.cash).toBeCloseTo(FINANCE_POLICY.autoRepayReserve, 5);
     expect(lossNext.cash).toBeGreaterThan(oldFinalCash);
+    expect(lossNext.cash - lossScenario.cash).toBeCloseTo(lossReport.netCashFlow, 5);
+    expect(lossReport.netCashFlow).toBeCloseTo(lossReport.operatingCashFlow - lossRepayment, 5);
     expect(lossReport.loanRepayment).toBeCloseTo(lossRepayment, 5);
     expect(lossNext.finance.loan?.principal ?? 0).toBeCloseTo(3000 - lossRepayment, 5);
   });

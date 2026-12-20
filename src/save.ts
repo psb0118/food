@@ -8,7 +8,7 @@ import {
 } from "./simulation";
 
 export const SAVE_STORAGE_KEY = "everworld-business-save";
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 export interface SaveEnvelope {
   version: number;
@@ -85,10 +85,47 @@ function addBranchTaxToFinance(state: unknown): unknown {
   };
 }
 
+function addBranchCashFlowToHistory(state: unknown): unknown {
+  if (!isRecord(state)) return state;
+  const history = state.history;
+  const branch = state.secondBranch;
+  if (!Array.isArray(history)) return state;
+  const branchHistory = isRecord(branch) && Array.isArray(branch.history) ? branch.history : [];
+  const branchCashByDay = new Map<number, number>();
+  for (const report of branchHistory) {
+    if (isRecord(report) && isFiniteNumber(report.day) && isFiniteNumber(report.operatingCashFlow)) {
+      branchCashByDay.set(report.day, report.operatingCashFlow);
+    }
+  }
+  let changed = false;
+  const nextHistory = history.map((entry) => {
+    if (
+      !isRecord(entry) ||
+      !Array.isArray(entry.branchResults) ||
+      entry.branchResults.length === 0 ||
+      !isFiniteNumber(entry.day) ||
+      !isFiniteNumber(entry.operatingCashFlow) ||
+      !isFiniteNumber(entry.netCashFlow)
+    ) {
+      return entry;
+    }
+    const branchCashFlow = branchCashByDay.get(entry.day);
+    if (branchCashFlow === undefined) return entry;
+    changed = true;
+    return {
+      ...entry,
+      operatingCashFlow: Math.round((entry.operatingCashFlow + branchCashFlow) * 100) / 100,
+      netCashFlow: Math.round((entry.netCashFlow + branchCashFlow) * 100) / 100,
+    };
+  });
+  return changed ? { ...state, history: nextHistory } : state;
+}
+
 const SAVE_MIGRATIONS: Readonly<Record<number, SaveMigration>> = {
   1: (data) => ({ ...data, version: 2, state: addCashRiskFields(data.state) }),
   2: (data) => ({ ...data, version: 3, state: addYesterdaySettings(data.state) }),
   3: (data) => ({ ...data, version: 4, state: addBranchTaxToFinance(data.state) }),
+  4: (data) => ({ ...data, version: 5, state: addBranchCashFlowToHistory(data.state) }),
 };
 
 const businessTypeIds = new Set<string>(BUSINESS_TYPES.map((item) => item.id));

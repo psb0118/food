@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createInitialState, placeSupplierOrder, runBusinessDay, type BusinessState } from "../src/simulation";
+import {
+  createInitialState,
+  openSecondBranch,
+  placeSupplierOrder,
+  runBusinessDay,
+  type BusinessState,
+} from "../src/simulation";
 import {
   SAVE_STORAGE_KEY,
   SAVE_VERSION,
@@ -219,7 +225,7 @@ describe("save data", () => {
       }),
     );
 
-    expect(SAVE_VERSION).toBe(4);
+    expect(SAVE_VERSION).toBe(5);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.state.cashShortageDays).toBe(0);
@@ -282,6 +288,46 @@ describe("save data", () => {
       expect(savedAgain.ok).toBe(true);
       if (savedAgain.ok) {
         expect(savedAgain.state.finance.totalTaxPaid).toBeCloseTo(59.75, 5);
+      }
+    }
+  });
+
+  it("migrates version 4 saves by adding second store cash flow to branch-day reports", () => {
+    const opened = openSecondBranch(createInitialState("restaurant"), "station").state;
+    const state = runBusinessDay(opened);
+    const report = state.history[0];
+    const branchReport = state.secondBranch?.history[0];
+    if (!report || !branchReport) throw new Error("missing branch-day report");
+    const branchCashFlow = branchReport.operatingCashFlow;
+    const legacyState: BusinessState = {
+      ...state,
+      history: [
+        {
+          ...report,
+          operatingCashFlow: Math.round((report.operatingCashFlow - branchCashFlow) * 100) / 100,
+          netCashFlow: Math.round((report.netCashFlow - branchCashFlow) * 100) / 100,
+        },
+        ...state.history.slice(1),
+      ],
+    };
+
+    const parsed = parseSave(
+      JSON.stringify({
+        version: 4,
+        savedAt: "2026-12-19T01:00:00.000Z",
+        state: legacyState,
+      }),
+    );
+
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.state.history[0]?.operatingCashFlow).toBeCloseTo(report.operatingCashFlow, 5);
+      expect(parsed.state.history[0]?.netCashFlow).toBeCloseTo(report.netCashFlow, 5);
+      const savedAgain = parseSave(serializeSave(parsed.state));
+      expect(savedAgain.ok).toBe(true);
+      if (savedAgain.ok) {
+        expect(savedAgain.state.history[0]?.operatingCashFlow).toBeCloseTo(report.operatingCashFlow, 5);
+        expect(savedAgain.state.history[0]?.netCashFlow).toBeCloseTo(report.netCashFlow, 5);
       }
     }
   });

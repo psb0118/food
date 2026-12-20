@@ -740,6 +740,8 @@ function buildAccountingRows(
 }
 
 function buildCashFlowRows(report: DailyReport): FinanceTableRow[] {
+  const branchTax = (report.branchResults ?? []).reduce((sum, branch) => sum + branch.tax, 0);
+  const totalTax = Math.round((report.tax + branchTax) * 100) / 100;
   return [
     {
       label: "영업 현금 흐름",
@@ -747,7 +749,7 @@ function buildCashFlowRows(report: DailyReport): FinanceTableRow[] {
       valueClass: toneClass(report.operatingCashFlow),
     },
     { label: "이자 비용", value: money(report.interestExpense) },
-    { label: "세금", value: money(report.tax) },
+    { label: "세금 합계", value: money(totalTax) },
     { label: "대출 상환", value: money(report.loanRepayment) },
     {
       label: "순현금 변화",
@@ -888,11 +890,11 @@ function renderReport(report: DailyReport): string {
           <small>${hasBranch ? "본점 " : ""}${module.revenueLabel} ${money(report.revenue)}</small>
         </div>
       </div>
-      ${hasBranch ? `<p class="report-basis-note">표시된 순이익·매출·세금은 본점 기준이에요. ${branchSummary}이에요.</p>` : ""}
+      ${hasBranch ? `<p class="report-basis-note">손익은 본점 기준이고, 현금 흐름은 두 매장을 합산해요. ${branchSummary}이에요.</p>` : ""}
       <dl class="report-metrics">
         <div><dt>${hasBranch ? `본점 ${module.customerLabel}` : module.customerLabel}</dt><dd>${report.customersServed}${module.customerUnit} / 예상 ${report.customersWanted}${module.customerUnit}</dd></div>
         <div><dt>${hasBranch ? "본점 영업이익" : "영업이익"}</dt><dd class="${toneClass(accounting.operatingProfit)}">${formatSignedMoney(accounting.operatingProfit)}</dd></div>
-        <div><dt>${hasBranch ? "본점 현금 순변화" : "현금 순변화"}</dt><dd class="${toneClass(report.netCashFlow)}">${formatSignedMoney(report.netCashFlow)}</dd></div>
+        <div><dt>${hasBranch ? "전체 현금 순변화" : "현금 순변화"}</dt><dd class="${toneClass(report.netCashFlow)}">${formatSignedMoney(report.netCashFlow)}</dd></div>
         <div><dt>${hasBranch ? "본점 리뷰 평점" : "리뷰 평점"}</dt><dd>${report.reviewRating.toFixed(1)} / 5</dd></div>
       </dl>
       <details class="report-details" data-report-details="${report.day}"${reportOpen ? " open" : ""}>
@@ -900,7 +902,7 @@ function renderReport(report: DailyReport): string {
         <div class="report-detail-body">
           <div class="report-detail-grid">
             <section class="report-detail-section"><h3>${hasBranch ? "본점 손익" : "손익"}</h3>${renderFinanceTable(accountingRows, "항목", "금액")}</section>
-            <section class="report-detail-section"><h3>${hasBranch ? "본점 현금 흐름" : "현금 흐름"}</h3>${renderFinanceTable(cashRows, "항목", "금액")}</section>
+            <section class="report-detail-section"><h3>${hasBranch ? "전체 현금 흐름" : "현금 흐름"}</h3>${renderFinanceTable(cashRows, "항목", "금액")}</section>
           </div>
           <section class="report-detail-section"><h3>운영</h3>${renderReportFacts(operationFacts)}</section>
           <section class="report-detail-section"><h3>거래 · 확장</h3>${renderReportFacts(expansionFacts)}</section>
@@ -948,6 +950,7 @@ function renderFinancePanel(): string {
   const flowTable = latest
     ? renderFinanceTable(buildCashFlowRows(latest), "현금 흐름 항목", "최근 영업")
     : '<p class="empty-state">하루 영업을 마치면 현금 흐름이 기록돼요.</p>';
+  const latestHasBranch = (latest?.branchResults?.length ?? 0) > 0;
   return `
     <div class="hq-summary">
       <div><small>대출 한도</small><strong>${money(limit)}</strong></div>
@@ -964,7 +967,7 @@ function renderFinancePanel(): string {
         ${accountingTable}
       </section>
       <section class="hq-card finance-flow">
-        <div class="branch-top"><strong>현금 흐름</strong><span>본점 최근 영업 기준</span></div>
+        <div class="branch-top"><strong>현금 흐름</strong><span>${latestHasBranch ? "전체 매장 최근 영업 기준" : "본점 최근 영업 기준"}</span></div>
         ${flowTable}
       </section>
     </div>

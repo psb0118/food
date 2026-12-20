@@ -4445,6 +4445,7 @@ export function runBusinessDay(state: BusinessState): BusinessState {
       };
     }
   }
+  finalCash = Math.round(finalCash * 100) / 100;
   const cashShortageDays = finalCash < 0 ? state.cashShortageDays + 1 : 0;
   const closedOn =
     finalCash < 0 && cashShortageDays >= BANKRUPTCY_POLICY.maxNegativeCashDays ? state.day : null;
@@ -4484,11 +4485,14 @@ export function runBusinessDay(state: BusinessState): BusinessState {
     tax: branchReport.tax,
     netProfit: branchReport.netProfit,
   };
+  const combinedOperatingCashFlow = Math.round((mainReport.operatingCashFlow + branchReport.operatingCashFlow) * 100) / 100;
+  const combinedNetCashFlow = Math.round((combinedOperatingCashFlow - loanRepayment) * 100) / 100;
   const combinedReport: DailyReport = {
     ...mainReport,
+    operatingCashFlow: combinedOperatingCashFlow,
     cashAfter: finalCash,
     loanRepayment,
-    netCashFlow: mainReport.operatingCashFlow - loanRepayment,
+    netCashFlow: combinedNetCashFlow,
     branchResults: [branchResult],
   };
   return {
