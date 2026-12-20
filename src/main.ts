@@ -1,12 +1,14 @@
 import "./style.css";
 import {
   ACQUISITION_TARGETS,
+  ADDITIONAL_STORE_POLICY,
   acquireCompany,
   BANKRUPTCY_POLICY,
   AUTO_ORDER_PRESETS,
   BUSINESS_TYPES,
   applyAutoOrderPreset,
   buyIngredient,
+  buyToWarehouse,
   calculateCookMinutes,
   canPrepareMenu,
   cleanStore,
@@ -26,9 +28,12 @@ import {
   FINANCE_POLICY,
   FRANCHISE_POLICY,
   getAccountingSummary,
+  getAllStores,
   getActiveAutoOrderPreset,
   getBrandAverageRating,
+  getBranches,
   getBusinessType,
+  getCompanyTotals,
   getCreditLimit,
   getDailyChecklist,
   getDistrict,
@@ -46,7 +51,11 @@ import {
   getKitchenEquipment,
   getLaborCostMultiplier,
   getLoanDailyInterestRate,
+  getLogisticsDailyCost,
   getLogisticsLevel,
+  getLogisticsTotalInvested,
+  getHqWarehouse,
+  getSupplierContractDiscount,
   getMacroDemandMultiplier,
   getMenuCost,
   getModuleIngredientName,
@@ -67,6 +76,10 @@ import {
   getStoreGrade,
   hireEmployee,
   hireManager,
+  openAdditionalBranch,
+  setHqAutoManage,
+  signSupplierContract,
+  transferWarehouseToStore,
   HEADQUARTERS_POLICY,
   HYGIENE_POLICY,
   INGREDIENTS,
@@ -146,64 +159,86 @@ const expiryDiscountPercent = Math.round(EXPIRY_POLICY.discountRate * 100);
 const expandablePanelIds: readonly ExpansionFeatureId[] = ["branch", "hq", "franchise", "acquisition", "region"];
 const expandedPanels = new Set<ExpansionFeatureId>();
 const openReportDays = new Set<number>();
-type StoreTab = "main" | "branch";
+type StoreTab = "main" | "branch" | `extra-${number}`;
 let activeStore: StoreTab = "main";
 let activeOpsTab: OpsTabId = DEFAULT_OPS_TAB;
 const EMPTY_REPORT_TEXT = "아직 영업 기록이 없어요. 첫 영업을 시작해 보세요.";
 
+function getBranchTabs(): { tab: StoreTab; store: BusinessState; label: string }[] {
+  const tabs: { tab: StoreTab; store: BusinessState; label: string }[] = [];
+  if (state.secondBranch) tabs.push({ tab: "branch", store: state.secondBranch, label: "2호점" });
+  (state.extraBranches ?? []).forEach((store, index) => {
+    tabs.push({ tab: `extra-${index}`, store, label: `${index + 3}호점` });
+  });
+  return tabs;
+}
+
+function getActiveBranchEntry() {
+  return getBranchTabs().find((entry) => entry.tab === activeStore) ?? null;
+}
+
 function getViewedState(): BusinessState {
-  if (activeStore === "branch" && state.secondBranch) {
-    return {
-      ...state.secondBranch,
-      headquarters: state.headquarters,
-      macro: state.macro,
-    };
+  const branch = getActiveBranchEntry();
+  if (branch) {
+    return { ...branch.store, headquarters: state.headquarters, macro: state.macro };
   }
   return state;
 }
 
 function getOperatedStore(): BusinessState {
-  if (activeStore === "branch" && state.secondBranch) {
+  const branch = getActiveBranchEntry();
+  if (branch) {
     return {
-      ...state.secondBranch,
+      ...branch.store,
       cash: state.cash,
       cashShortageDays: 0,
       closedOn: null,
       headquarters: { ...state.headquarters },
       macro: { ...state.macro },
+      hqAutoManage: state.hqAutoManage,
       secondBranch: null,
+      extraBranches: [],
     };
   }
   return state;
 }
 
-function commitStoreState(targetsBranch: boolean, next: BusinessState): void {
-  if (targetsBranch) {
-    state = {
-      ...state,
-      cash: next.cash,
-      secondBranch: {
-        ...next,
-        cash: 0,
-        cashShortageDays: 0,
-        closedOn: null,
-        secondBranch: null,
-      },
-    };
+function commitStoreState(target: StoreTab, next: BusinessState): void {
+  if (target === "main") {
+    state = next;
     return;
   }
-  state = next;
+  const stored: BusinessState = {
+    ...next,
+    cash: 0,
+    cashShortageDays: 0,
+    closedOn: null,
+    secondBranch: null,
+    extraBranches: [],
+  };
+  if (target === "branch") {
+    state = { ...state, cash: next.cash, secondBranch: stored };
+    return;
+  }
+  const index = Number(target.slice(6));
+  state = {
+    ...state,
+    cash: next.cash,
+    extraBranches: (state.extraBranches ?? []).map((branch, branchIndex) =>
+      branchIndex === index ? stored : branch,
+    ),
+  };
 }
 
 function updateActiveStore(transform: (store: BusinessState) => BusinessState): void {
-  const targetsBranch = activeStore === "branch" && state.secondBranch !== null;
-  commitStoreState(targetsBranch, transform(getOperatedStore()));
+  const target = getActiveBranchEntry() ? activeStore : "main";
+  commitStoreState(target, transform(getOperatedStore()));
 }
 
 function mutateActiveStore<T extends { state: BusinessState }>(action: (store: BusinessState) => T): T {
-  const targetsBranch = activeStore === "branch" && state.secondBranch !== null;
+  const target = getActiveBranchEntry() ? activeStore : "main";
   const result = action(getOperatedStore());
-  commitStoreState(targetsBranch, result.state);
+  commitStoreState(target, result.state);
   return result;
 }
 
@@ -725,6 +760,7 @@ function renderReportFacts(facts: readonly ReportFact[]): string {
 function buildAccountingRows(
   accounting: ReturnType<typeof getAccountingSummary>,
   module: ReturnType<typeof getIndustryModule>,
+  report: DailyReport,
 ): FinanceTableRow[] {
   return [
     { label: module.revenueLabel, value: money(accounting.revenue) },
@@ -734,6 +770,8 @@ function buildAccountingRows(
     { label: "지역·국가 시장 수익", value: money(accounting.regionalIncome) },
     { label: "임대료", value: money(accounting.rent) },
     { label: "공과금", value: money(accounting.utilities) },
+    ...(report.logisticsCost ? [{ label: "본사·물류 운영비", value: money(report.logisticsCost) }] : []),
+    ...(report.eventCost ? [{ label: "공급망 사고 비용", value: money(report.eventCost) }] : []),
     {
       label: "영업이익",
       value: formatSignedMoney(accounting.operatingProfit),
@@ -805,6 +843,11 @@ function renderReport(report: DailyReport): string {
     )
     .join(" · ");
   const operationFacts: ReportFact[] = [
+    ...(report.hqDiscountSaved ? [{ label: "물류 절감", value: money(report.hqDiscountSaved) }] : []),
+    ...(report.logisticsCost ? [{ label: "본사·물류 운영비", value: money(report.logisticsCost) }] : []),
+    ...(report.supplyChainEvent
+      ? [{ label: "공급망 이벤트", value: `${escapeHtml(report.supplyChainEvent.title)} · ${escapeHtml(report.supplyChainEvent.detail)}` }]
+      : []),
     { label: "폐기", value: wasteLabel },
     {
       label: module.kitchenLabel,
@@ -886,7 +929,7 @@ function renderReport(report: DailyReport): string {
   const reviewLines = report.reviews
     .map((review) => `<p class="review-line">★ ${review.rating.toFixed(1)} · ${escapeHtml(review.comment)} — ${escapeHtml(review.author)}</p>`)
     .join("");
-  const accountingRows = buildAccountingRows(accounting, module);
+  const accountingRows = buildAccountingRows(accounting, module, report);
   const cashRows = buildCashFlowRows(report);
   const detailLabels = hasBranch
     ? ["본점 손익", "전체 현금 흐름", "본점 운영", "거래", ...(reviewLines ? ["본점 리뷰"] : [])].join(" · ")
@@ -905,7 +948,7 @@ function renderReport(report: DailyReport): string {
           <small>${hasBranch ? "본점 " : ""}${module.revenueLabel} ${money(report.revenue)}</small>
         </div>
       </div>
-      ${hasBranch ? `<p class="report-basis-note">손익은 본점 기준이고, 현금 흐름은 두 매장을 합산해요. ${branchSummary}이에요.</p>` : ""}
+      ${hasBranch ? `<p class="report-basis-note">손익은 본점 기준이고, 현금 흐름은 전체 매장을 합산해요. ${branchSummary}이에요.</p>` : ""}
       <dl class="report-metrics">
         <div><dt>${hasBranch ? `본점 ${module.customerLabel}` : module.customerLabel}</dt><dd>${report.customersServed}${module.customerUnit} / 예상 ${report.customersWanted}${module.customerUnit}</dd></div>
         <div><dt>${hasBranch ? "본점 영업이익" : "영업이익"}</dt><dd class="${toneClass(accounting.operatingProfit)}">${formatSignedMoney(accounting.operatingProfit)}</dd></div>
@@ -960,13 +1003,38 @@ function renderFinancePanel(): string {
   const module = getIndustryModule(state.businessType);
   const accounting = latest ? getAccountingSummary(latest) : null;
   const accountingTable = accounting
-    ? renderFinanceTable(buildAccountingRows(accounting, module), "손익 항목", "최근 영업")
+    ? renderFinanceTable(buildAccountingRows(accounting, module, latest), "손익 항목", "최근 영업")
     : '<p class="empty-state">하루 영업을 마치면 손익이 기록돼요.</p>';
   const flowTable = latest
     ? renderFinanceTable(buildCashFlowRows(latest), "현금 흐름 항목", "최근 영업")
     : '<p class="empty-state">하루 영업을 마치면 현금 흐름이 기록돼요.</p>';
   const latestHasBranch = (latest?.branchResults?.length ?? 0) > 0;
+  const totals = getCompanyTotals(state);
+  const stores = getAllStores(state);
+  const storeRows = stores
+    .map((store, index) => {
+      const label = index === 0 ? "본점" : `${index + 1}호점`;
+      const stockRisks = store.menus.filter((menu) => !canPrepareMenu(store, menu)).length;
+      const expiring = store.ingredientBatches.filter(
+        (batch) => batch.quantity > 0 && batch.expiresOn <= store.day + 1,
+      ).length;
+      const warning = stockRisks > 0 ? `${stockRisks}개 메뉴 재료 부족` : expiring > 0 ? `임박 재료 ${expiring}건` : "이상 없음";
+      return `<div class="branch-pl-row"><span>${escapeHtml(label)} · ${escapeHtml(store.businessName)}</span><strong>${money(store.totalRevenue)} · ${formatSignedMoney(store.totalNetProfit)} · ${warning}</strong></div>`;
+    })
+    .join("");
   return `
+    <div class="hq-summary">
+      <div><small>전체 매장</small><strong>${stores.length}개</strong></div>
+      <div><small>전체 누적 매출</small><strong>${money(totals.totalRevenue)}</strong></div>
+      <div><small>전체 누적 순이익</small><strong>${formatSignedMoney(totals.totalNetProfit)}</strong></div>
+      <div><small>전체 누적 재료비</small><strong>${money(totals.totalIngredientCost)}</strong></div>
+      <div><small>물류 누적 절감</small><strong>${money(totals.hqDiscountSaved)}</strong></div>
+      <div><small>물류 누적 비용</small><strong>${money(totals.logisticsCost + totals.eventCost)}</strong></div>
+    </div>
+    <div class="hq-card">
+      <div class="branch-top"><strong>통합 경영 대시보드</strong><span>전체 매장 누적 · 보유 현금 ${money(state.cash)}</span></div>
+      ${storeRows}
+    </div>
     <div class="hq-summary">
       <div><small>대출 한도</small><strong>${money(limit)}</strong></div>
       <div><small>누적 이자</small><strong>${money(finance.totalInterestPaid)}</strong></div>
@@ -1156,17 +1224,60 @@ function renderHqPanel(): string {
   }
   const level = getLogisticsLevel(state);
   const next = LOGISTICS_LEVELS.find((item) => item.level === level.level + 1);
+  const totals = getCompanyTotals(state);
+  const invested = getLogisticsTotalInvested(state);
+  const dailyCost = getLogisticsDailyCost(state);
+  const remaining = Math.max(0, invested - totals.hqDiscountSaved);
+  const latest = state.history[0];
+  const contractSupplier = SUPPLIERS.find((supplier) => supplier.id === state.supplierContractId);
+  const warehouse = getHqWarehouse(state);
+  const stores = getAllStores(state);
+  const warehouseText = warehouse
+    .filter((item) => item.quantity > 0)
+    .map((item) => `${getModuleIngredientName(state.businessType, item.id)} ${item.quantity}`)
+    .join(" · ") || "창고가 비어 있어요.";
   return `
     <div class="hq-summary">
-      <div><small>공동 구매 할인</small><strong>${Math.round(level.purchaseDiscount * 100)}%</strong></div>
-      <div><small>창고 한도 보너스</small><strong>+${Math.round(level.capacityBonus * 100)}%</strong></div>
-      <div><small>납품 단축</small><strong>${level.deliverySpeedup}일</strong></div>
+      <div><small>오늘 절감</small><strong>${money(latest?.hqDiscountSaved ?? 0)}</strong></div>
+      <div><small>누적 절감</small><strong>${money(totals.hqDiscountSaved)}</strong></div>
+      <div><small>하루 운영비</small><strong>${money(dailyCost)}</strong></div>
+      <div><small>누적 투자</small><strong>${money(invested)}</strong></div>
+      <div><small>회수까지</small><strong>${remaining > 0 ? money(remaining) : "회수 완료"}</strong></div>
+      <div><small>폐기 감소</small><strong>${Math.round(level.spoilageReduction * 100)}%</strong></div>
     </div>
     <div class="hq-card">
-      <div class="branch-top"><strong>${escapeHtml(level.name)}</strong><span>본사 설립 완료</span></div>
+      <div class="branch-top"><strong>${escapeHtml(level.name)}</strong><span>공동 구매 ${Math.round(level.purchaseDiscount * 100)}% · 창고 +${Math.round(level.capacityBonus * 100)}% · 납품 -${level.deliverySpeedup}일</span></div>
       <small>${escapeHtml(level.description)}</small>
       <button class="buy-button" data-upgrade-logistics ${next ? "" : "disabled"} title="${next ? "" : "물류 시설이 이미 최고 단계예요."}">${next ? `${escapeHtml(next.name)} 투자 · ${money(next.upgradeCost)}` : "최고 단계"}</button>
     </div>
+    <label class="toggle-row"><input type="checkbox" data-toggle-hq-auto ${state.hqAutoManage ? "checked" : ""}><span><b>체인 통합 자동 운영</b><small>${state.hqAutoManage ? "모든 매장의 청소·임박 할인·긴급 조정을 자동 처리해요." : "켜면 본사가 모든 매장의 반복 운영을 대신해요."}</small></span></label>
+    <div class="hq-card">
+      <div class="branch-top"><strong>공동 창고</strong><span>${stores.length}개 매장 공유</span></div>
+      <small>${warehouseText}</small>
+      <div class="branch-open-row">
+        <select id="hqWarehouseIngredient" aria-label="공동 창고 재료">
+          ${INGREDIENTS.map((definition) => `<option value="${definition.id}">${escapeHtml(getModuleIngredientName(state.businessType, definition.id))}</option>`).join("")}
+        </select>
+        <input id="hqWarehouseQuantity" type="number" min="1" step="1" value="20" aria-label="공동 창고 구매 수량">
+        <button class="buy-button" data-buy-warehouse>창고 구매</button>
+      </div>
+      <div class="branch-open-row">
+        <select id="hqTransferStore" aria-label="재고를 받을 매장">
+          ${stores.map((store, index) => `<option value="${index}">${index === 0 ? "본점" : `${index + 1}호점`} · ${escapeHtml(store.businessName)}</option>`).join("")}
+        </select>
+        <button class="buy-button" data-transfer-warehouse>매장으로 이동</button>
+      </div>
+    </div>
+    <div class="hq-card">
+      <div class="branch-top"><strong>공급 계약</strong><span>${contractSupplier ? `${escapeHtml(getModuleSupplierName(state.businessType, contractSupplier.id))} 추가 -5%` : "계약 없음"}</span></div>
+      <div class="branch-open-row">
+        <select id="hqContractSupplier" aria-label="공급 계약 업체">
+          ${SUPPLIERS.map((supplier) => `<option value="${supplier.id}">${escapeHtml(getModuleSupplierName(state.businessType, supplier.id))}</option>`).join("")}
+        </select>
+        <button class="buy-button" data-sign-contract>공급 계약 · ${money(HEADQUARTERS_POLICY.supplierContractCost)}</button>
+      </div>
+    </div>
+    ${state.lastSupplyChainEvent ? `<p class="hint">최근 공급망 이벤트: ${escapeHtml(state.lastSupplyChainEvent.title)} · ${escapeHtml(state.lastSupplyChainEvent.detail)}</p>` : ""}
   `;
 }
 
@@ -1185,34 +1296,53 @@ function renderBranchPanel(): string {
       </div>
     `;
   }
-  const district = getDistrict(branch);
-  const latest = branch.history[0];
-  const mainLatest = state.history[0];
-  const mainClass = mainLatest ? (mainLatest.netProfit >= 0 ? "positive" : "negative") : "";
-  const branchClass = latest ? (latest.netProfit >= 0 ? "positive" : "negative") : "";
+  const totals = getCompanyTotals(state);
   const plRow = (label: string, value: string, total = false): string =>
     `<div class="branch-pl-row${total ? " total" : ""}"><span>${label}</span><strong>${value}</strong></div>`;
-  const detail = latest
-    ? [
-        plRow("매출", money(latest.revenue)),
-        plRow("재료비", money(latest.ingredientCost)),
-        plRow("폐기 손실", money(latest.expiredCost)),
-        plRow("인건비", money(latest.wages)),
-        plRow("임대료", money(latest.rent)),
-        plRow("공과금", money(latest.utilities)),
-        plRow("세금", money(latest.tax)),
-        plRow("영업 순이익", formatSignedMoney(latest.netProfit), true),
-      ].join("")
-    : '<p class="empty-state">아직 2호점 영업 기록이 없어요.</p>';
+  const rows = getBranchTabs()
+    .map((entry) => {
+      const store = entry.store;
+      const district = getDistrict(store);
+      const latest = store.history[0];
+      const branchClass = latest ? (latest.netProfit >= 0 ? "positive" : "negative") : "";
+      const detail = latest
+        ? [
+            plRow("매출", money(latest.revenue)),
+            plRow("재료비", money(latest.ingredientCost)),
+            plRow("폐기 손실", money(latest.expiredCost)),
+            plRow("인건비", money(latest.wages)),
+            plRow("임대료", money(latest.rent)),
+            plRow("공과금", money(latest.utilities)),
+            plRow("세금", money(latest.tax)),
+            plRow("영업 순이익", formatSignedMoney(latest.netProfit), true),
+          ].join("")
+        : "<p class=\"empty-state\">아직 영업 기록이 없어요.</p>";
+      return `
+        <div class="branch-summary">
+          <div><small>${entry.label} 최근 순이익</small><strong class="${branchClass}">${latest ? formatSignedMoney(latest.netProfit) : "-"}</strong><small>누적 ${formatSignedMoney(store.totalNetProfit)}</small></div>
+          <div><small>${entry.label} 누적 매출</small><strong>${money(store.totalRevenue)}</strong><small>${escapeHtml(store.businessName)}</small></div>
+        </div>
+        <div class="branch-detail">
+          <div class="branch-top"><strong>${entry.label} · ${escapeHtml(store.businessName)} · ${escapeHtml(district.name)}</strong><span>${latest ? `최근 ${latest.day}일차 영업` : "영업 전"}</span></div>
+          ${detail}
+        </div>
+      `;
+    })
+    .join("");
+  const extraCount = (state.extraBranches ?? []).length;
+  const canOpenExtra = state.headquarters.established && extraCount < ADDITIONAL_STORE_POLICY.maxExtraStores;
+  const extraOpening = extraCount >= ADDITIONAL_STORE_POLICY.maxExtraStores
+    ? '<p class="hint">지점은 최대 4개까지 운영할 수 있어요.</p>'
+    : state.headquarters.established
+      ? `<div class="branch-detail"><div class="branch-top"><strong>${extraCount + 3}호점 개설</strong><span>개설비 ${money(ADDITIONAL_STORE_POLICY.openingCost)}</span></div><div class="branch-open-row"><select id="extraBranchDistrict" aria-label="추가 매장 상권">${DISTRICTS.map((district) => `<option value="${district.id}" ${district.id === STARTING_DISTRICT_ID ? "selected" : ""}>${escapeHtml(district.name)} (임대 ${money(district.dailyRent)})</option>`).join("")}</select><button class="buy-button" data-open-extra-branch ${canOpenExtra ? "" : "disabled"}>${extraCount + 3}호점 개설 · ${money(ADDITIONAL_STORE_POLICY.openingCost)}</button></div></div>`
+      : '<p class="hint">3호점 이상은 본사를 설립한 뒤 열 수 있어요.</p>';
   return `
     <div class="branch-summary">
-      <div><small>본점 최근 순이익</small><strong class="${mainClass}">${mainLatest ? formatSignedMoney(mainLatest.netProfit) : "-"}</strong><small>본점 누적 ${formatSignedMoney(state.totalNetProfit)}</small></div>
-      <div><small>2호점 최근 순이익</small><strong class="${branchClass}">${latest ? formatSignedMoney(latest.netProfit) : "-"}</strong><small>누적 ${formatSignedMoney(branch.totalNetProfit)}</small></div>
+      <div><small>전체 누적 매출</small><strong>${money(totals.totalRevenue)}</strong><small>${getAllStores(state).length}개 매장</small></div>
+      <div><small>전체 누적 순이익</small><strong class="${totals.totalNetProfit >= 0 ? "positive" : "negative"}">${formatSignedMoney(totals.totalNetProfit)}</strong><small>물류 절감 ${money(totals.hqDiscountSaved)}</small></div>
     </div>
-    <div class="branch-detail">
-      <div class="branch-top"><strong>${escapeHtml(branch.businessName)} · ${escapeHtml(district.name)}</strong><span>${latest ? `최근 ${latest.day}일차 영업` : "영업 전"} · 누적 매출 ${money(branch.totalRevenue)}</span></div>
-      ${detail}
-    </div>
+    ${rows}
+    ${extraOpening}
   `;
 }
 
@@ -1390,9 +1520,20 @@ function renderRiskPanel(health: FinancialHealth, tips: RecoveryTip[]): string {
 
 function renderStoreTabs(): void {
   const container = $<HTMLDivElement>("#storeTabs");
+  if (activeStore !== "main" && !getActiveBranchEntry()) activeStore = "main";
+  const current = activeStore;
   const branch = state.secondBranch;
-  if (!branch && activeStore === "branch") activeStore = "main";
-  const current: StoreTab = activeStore === "branch" && branch ? "branch" : "main";
+  const extras = (state.extraBranches ?? [])
+    .map((store, index) => {
+      const tab: StoreTab = `extra-${index}`;
+      return `
+        <button type="button" role="tab" class="store-tab ${current === tab ? "active" : ""}" data-store-tab="${tab}" aria-selected="${current === tab}">
+          <span class="store-tab-label">${index + 3}호점</span>
+          <small>${escapeHtml(store.businessName)} · ${escapeHtml(getDistrict(store).name)}</small>
+        </button>
+      `;
+    })
+    .join("");
   container.innerHTML = `
     <button type="button" role="tab" class="store-tab ${current === "main" ? "active" : ""}" data-store-tab="main" aria-selected="${current === "main"}">
       <span class="store-tab-label">본점</span>
@@ -1402,6 +1543,7 @@ function renderStoreTabs(): void {
       <span class="store-tab-label">2호점</span>
       <small>${branch ? `${escapeHtml(branch.businessName)} · ${escapeHtml(getDistrict(branch).name)}` : "아직 문을 열지 않았어요"}</small>
     </button>
+    ${extras}
   `;
 }
 
@@ -1572,7 +1714,7 @@ function resetGame(): void {
 
 function render(options: { save?: boolean } = {}): void {
   const module = getIndustryModule(state.businessType);
-  if (activeStore === "branch" && !state.secondBranch) activeStore = "main";
+  if (activeStore !== "main" && !getActiveBranchEntry()) activeStore = "main";
   const view = getViewedState();
   const sceneModule = getIndustryModule(view.businessType);
   $("#sceneTitle").textContent = view.businessName;
@@ -1603,10 +1745,12 @@ function render(options: { save?: boolean } = {}): void {
   $("#gradeProgressBar").style.width = `${Math.max(0, Math.min(100, progress))}%`;
   $("#gradeList").innerHTML = renderGrades(view);
   $("#branchBadge").textContent = state.secondBranch
-    ? `${getDistrict(state.secondBranch).name} · 영업 중`
+    ? `${getAllStores(state).length}개 매장 · ${getDistrict(state.secondBranch).name} · 영업 중`
     : "미개설";
   $("#branchPanel").innerHTML = renderBranchPanel();
-  $("#hqBadge").textContent = state.headquarters.established ? getLogisticsLevel(state).name : "미설립";
+  $("#hqBadge").textContent = state.headquarters.established
+    ? `${getLogisticsLevel(state).name} · 하루 ${money(getLogisticsDailyCost(state))}`
+    : "미설립";
   $("#hqPanel").innerHTML = renderHqPanel();
   $("#franchiseBadge").textContent = state.franchise.established
     ? `가맹점 ${state.franchise.franchisees.length}곳`
@@ -1747,7 +1891,7 @@ function render(options: { save?: boolean } = {}): void {
   $("#facilityHint").textContent = `${withJosa(module.seatLabel, "은", "는")} ${module.customerLabel} 한도, ${withJosa(module.kitchenLabel, "은", "는")} 처리 시간, ${withJosa(module.interiorLabel, "은", "는")} 수요·평점을 높여요.`;
   $("#facilityList").innerHTML = renderFacilities(view);
   const sceneModel = buildStoreSceneModel(view, {
-    storeLabel: activeStore === "branch" ? "2호점" : "본점",
+    storeLabel: getActiveBranchEntry()?.label ?? "본점",
     health,
   });
   storeScene?.update(sceneModel);
@@ -2219,19 +2363,64 @@ $("#hqPanel").addEventListener("click", (event) => {
     state = result.state;
     if (!result.upgraded) showMessage(result.reason ?? "물류 시설에 투자할 수 없어요.");
     render();
+    return;
+  }
+  const autoToggle = target.closest<HTMLInputElement>("[data-toggle-hq-auto]");
+  if (autoToggle) {
+    const result = setHqAutoManage(state, autoToggle.checked);
+    state = result.state;
+    if (!result.updated) showMessage(result.reason ?? "자동 운영을 바꿀 수 없어요.");
+    render();
+    return;
+  }
+  if (target.closest("[data-buy-warehouse]")) {
+    const ingredientId = document.querySelector<HTMLSelectElement>("#hqWarehouseIngredient")?.value as IngredientId;
+    const quantity = Number(document.querySelector<HTMLInputElement>("#hqWarehouseQuantity")?.value);
+    const result = buyToWarehouse(state, ingredientId, quantity);
+    state = result.state;
+    showMessage(result.purchased > 0 ? `${result.purchased}개를 공동 창고에 넣었어요.` : result.reason ?? "창고 구매를 하지 못했어요.");
+    render();
+    return;
+  }
+  if (target.closest("[data-transfer-warehouse]")) {
+    const ingredientId = document.querySelector<HTMLSelectElement>("#hqWarehouseIngredient")?.value as IngredientId;
+    const quantity = Number(document.querySelector<HTMLInputElement>("#hqWarehouseQuantity")?.value);
+    const storeIndex = Number(document.querySelector<HTMLSelectElement>("#hqTransferStore")?.value);
+    const result = transferWarehouseToStore(state, storeIndex, ingredientId, quantity);
+    state = result.state;
+    showMessage(result.transferred > 0 ? `${result.transferred}개를 매장으로 옮겼어요.` : result.reason ?? "재고를 옮기지 못했어요.");
+    render();
+    return;
+  }
+  if (target.closest("[data-sign-contract]")) {
+    const supplierId = document.querySelector<HTMLSelectElement>("#hqContractSupplier")?.value ?? "";
+    const result = signSupplierContract(state, supplierId);
+    state = result.state;
+    showMessage(result.signed ? "공급 계약을 맺었어요. 주문 단가가 5% 더 내려가요." : result.reason ?? "공급 계약을 맺지 못했어요.");
+    render();
   }
 });
 
 $("#branchPanel").addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
-  if (!target.closest("[data-open-branch]")) return;
-  const select = document.querySelector<HTMLSelectElement>("#branchDistrict");
-  const districtId = (select?.value ?? STARTING_DISTRICT_ID) as DistrictId;
-  const result = openSecondBranch(state, districtId);
-  state = result.state;
-  if (!result.opened) showMessage(result.reason ?? "2호점을 개설할 수 없어요.");
-  render();
+  if (target.closest("[data-open-branch]")) {
+    const select = document.querySelector<HTMLSelectElement>("#branchDistrict");
+    const districtId = (select?.value ?? STARTING_DISTRICT_ID) as DistrictId;
+    const result = openSecondBranch(state, districtId);
+    state = result.state;
+    if (!result.opened) showMessage(result.reason ?? "2호점을 개설할 수 없어요.");
+    render();
+    return;
+  }
+  if (target.closest("[data-open-extra-branch]")) {
+    const select = document.querySelector<HTMLSelectElement>("#extraBranchDistrict");
+    const districtId = (select?.value ?? STARTING_DISTRICT_ID) as DistrictId;
+    const result = openAdditionalBranch(state, districtId);
+    state = result.state;
+    showMessage(result.opened ? "새 지점을 열었어요." : result.reason ?? "지점을 개설할 수 없어요.");
+    render();
+  }
 });
 
 $("#managerPanel").addEventListener("click", async (event) => {
@@ -2329,8 +2518,9 @@ $("#storeTabs").addEventListener("click", (event) => {
   if (!(target instanceof HTMLElement)) return;
   const button = target.closest<HTMLButtonElement>("[data-store-tab]");
   if (!button || button.disabled) return;
-  const tab: StoreTab = button.dataset.storeTab === "branch" ? "branch" : "main";
-  if (tab === "branch" && !state.secondBranch) return;
+  const raw = button.dataset.storeTab;
+  const tab: StoreTab = raw === "branch" ? "branch" : raw?.startsWith("extra-") ? (raw as StoreTab) : "main";
+  if (tab !== "main" && !getBranchTabs().some((entry) => entry.tab === tab)) return;
   activeStore = tab;
   render();
 });

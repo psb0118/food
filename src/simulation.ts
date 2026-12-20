@@ -292,6 +292,25 @@ export interface BranchResult {
   netProfit: number;
 }
 
+export interface SupplyChainEvent {
+  id: string;
+  day: number;
+  title: string;
+  detail: string;
+  mitigated: boolean;
+  cost: number;
+}
+
+export interface CompanyTotals {
+  totalRevenue: number;
+  totalNetProfit: number;
+  totalIngredientCost: number;
+  totalExpiredCost: number;
+  hqDiscountSaved: number;
+  logisticsCost: number;
+  eventCost: number;
+}
+
 export interface DailyReport {
   day: number;
   customersWanted: number;
@@ -336,6 +355,10 @@ export interface DailyReport {
   subsidiaryResults: SubsidiaryResult[];
   regionalIncome: number;
   regionalResults: RegionalMarketResult[];
+  hqDiscountSaved?: number;
+  logisticsCost?: number;
+  eventCost?: number;
+  supplyChainEvent?: SupplyChainEvent | null;
 }
 
 export interface BusinessState {
@@ -378,6 +401,12 @@ export interface BusinessState {
   history: DailyReport[];
   yesterdaySettings: StoreSettingsSnapshot | null;
   secondBranch: BusinessState | null;
+  extraBranches?: BusinessState[];
+  supplierContractId?: string | null;
+  hqWarehouse?: IngredientStock[];
+  hqAutoManage?: boolean;
+  lastSupplyChainEvent?: SupplyChainEvent | null;
+  companyTotals?: CompanyTotals;
 }
 
 export interface PurchaseResult {
@@ -435,6 +464,8 @@ export interface LogisticsLevel {
   purchaseDiscount: number;
   capacityBonus: number;
   deliverySpeedup: number;
+  dailyCost: number;
+  spoilageReduction: number;
   description: string;
 }
 
@@ -748,6 +779,12 @@ export const SECOND_STORE_POLICY = {
 
 export const HEADQUARTERS_POLICY = {
   openingCost: 2_500,
+  supplierContractCost: 800,
+} as const;
+
+export const ADDITIONAL_STORE_POLICY = {
+  openingCost: 6_000,
+  maxExtraStores: 2,
 } as const;
 
 export const LOGISTICS_LEVELS: readonly LogisticsLevel[] = [
@@ -758,6 +795,8 @@ export const LOGISTICS_LEVELS: readonly LogisticsLevel[] = [
     purchaseDiscount: 0,
     capacityBonus: 0,
     deliverySpeedup: 0,
+    dailyCost: 0,
+    spoilageReduction: 0,
     description: "본사는 세웠지만 아직 물류 투자가 없어요.",
   },
   {
@@ -767,7 +806,9 @@ export const LOGISTICS_LEVELS: readonly LogisticsLevel[] = [
     purchaseDiscount: 0.1,
     capacityBonus: 0.2,
     deliverySpeedup: 0,
-    description: "두 매장의 재료를 함께 구매해 비용이 10% 줄고 창고 한도가 20% 늘어나요.",
+    dailyCost: 20,
+    spoilageReduction: 0,
+    description: "전체 매장의 재료를 함께 구매해 비용이 10% 줄고 창고 한도가 20% 늘어나요.",
   },
   {
     level: 2,
@@ -776,7 +817,31 @@ export const LOGISTICS_LEVELS: readonly LogisticsLevel[] = [
     purchaseDiscount: 0.15,
     capacityBonus: 0.35,
     deliverySpeedup: 1,
-    description: "구매 비용이 15% 줄고 창고 한도가 35% 늘며, 모든 납품이 하루 빨라져요.",
+    dailyCost: 50,
+    spoilageReduction: 0,
+    description: "구매 비용이 15% 줄고 창고 한도가 35% 늘며 모든 납품이 하루 빨라져요.",
+  },
+  {
+    level: 3,
+    name: "스마트 물류 허브",
+    upgradeCost: 3_200,
+    purchaseDiscount: 0.2,
+    capacityBonus: 0.5,
+    deliverySpeedup: 2,
+    dailyCost: 90,
+    spoilageReduction: 0.25,
+    description: "구매 비용이 20% 줄고 창고 한도가 50% 늘며 냉장 체인으로 폐기가 25% 줄어요.",
+  },
+  {
+    level: 4,
+    name: "글로벌 공급망",
+    upgradeCost: 5_000,
+    purchaseDiscount: 0.25,
+    capacityBonus: 0.7,
+    deliverySpeedup: 2,
+    dailyCost: 140,
+    spoilageReduction: 0.4,
+    description: "구매 비용이 25% 줄고 창고 한도가 70% 늘며 글로벌 냉장망으로 폐기가 40% 줄어요.",
   },
 ] as const;
 
@@ -1651,7 +1716,9 @@ export function getAccountingSummary(report: DailyReport): AccountingSummary {
       report.expiredCost -
       report.wages -
       report.rent -
-      report.utilities +
+      report.utilities -
+      (report.logisticsCost ?? 0) -
+      (report.eventCost ?? 0) +
       (report.royaltyIncome ?? 0) +
       subsidiaryIncome +
       regionalIncome,
@@ -2054,6 +2121,20 @@ export function createInitialState(businessType: BusinessTypeId = "restaurant"):
     history: [],
     yesterdaySettings: null,
     secondBranch: null,
+    extraBranches: [],
+    supplierContractId: null,
+    hqWarehouse: INGREDIENTS.map((definition) => ({ id: definition.id, quantity: 0 })),
+    hqAutoManage: false,
+    lastSupplyChainEvent: null,
+    companyTotals: {
+      totalRevenue: 0,
+      totalNetProfit: 0,
+      totalIngredientCost: 0,
+      totalExpiredCost: 0,
+      hqDiscountSaved: 0,
+      logisticsCost: 0,
+      eventCost: 0,
+    },
   };
 }
 
@@ -2362,7 +2443,12 @@ export function getRecommendedOrders(state: BusinessState): RecommendedOrder[] {
     const quantity = Math.min(freeCapacity, Math.ceil(shortfall / 5) * 5);
     if (quantity <= 0) continue;
     const listedPrice = supplierState?.unitPrice ?? supplier?.unitPrice ?? 0;
-    const unitPrice = Math.round(listedPrice * (1 - getPurchaseDiscount(state)) * 100) / 100;
+    const unitPrice =
+      Math.round(
+        listedPrice *
+          Math.max(0.5, 1 - getPurchaseDiscount(state) - getSupplierContractDiscount(state, definition.supplierId)) *
+          100,
+      ) / 100;
     recommended.push({
       ingredientId: definition.id,
       quantity,
@@ -2834,6 +2920,174 @@ export function getLogisticsLevel(state: BusinessState): LogisticsLevel {
   return matched;
 }
 
+export function getBranches(state: BusinessState): BusinessState[] {
+  return state.secondBranch ? [state.secondBranch, ...(state.extraBranches ?? [])] : (state.extraBranches ?? []);
+}
+
+export function getAllStores(state: BusinessState): BusinessState[] {
+  return [state, ...getBranches(state)];
+}
+
+export function getLogisticsTotalInvested(state: BusinessState): number {
+  if (!state.headquarters.established) return 0;
+  const level = getLogisticsLevel(state).level;
+  return (
+    HEADQUARTERS_POLICY.openingCost +
+    LOGISTICS_LEVELS.filter((item) => item.level > 0 && item.level <= level).reduce(
+      (sum, item) => sum + item.upgradeCost,
+      0,
+    )
+  );
+}
+
+export function getLogisticsDailyCost(state: BusinessState): number {
+  return state.headquarters.established ? getLogisticsLevel(state).dailyCost : 0;
+}
+
+export function getCompanyTotals(state: BusinessState): CompanyTotals {
+  const stores = getAllStores(state);
+  return (
+    state.companyTotals ?? {
+      totalRevenue: stores.reduce((sum, store) => sum + store.totalRevenue, 0),
+      totalNetProfit: stores.reduce((sum, store) => sum + store.totalNetProfit, 0),
+      totalIngredientCost: 0,
+      totalExpiredCost: 0,
+      hqDiscountSaved: 0,
+      logisticsCost: 0,
+      eventCost: 0,
+    }
+  );
+}
+
+export function getSupplierContractDiscount(state: BusinessState, supplierId: string): number {
+  return state.supplierContractId === supplierId ? 0.05 : 0;
+}
+
+export function getHqWarehouse(state: BusinessState): IngredientStock[] {
+  return INGREDIENTS.map((definition) => ({
+    id: definition.id,
+    quantity: state.hqWarehouse?.find((item) => item.id === definition.id)?.quantity ?? 0,
+  }));
+}
+
+export function createSupplyChainEvent(day: number, level: LogisticsLevel): SupplyChainEvent | null {
+  if (day <= 0 || day % 5 !== 0) return null;
+  if (day % 10 === 0) {
+    const mitigated = level.spoilageReduction >= 0.25;
+    return {
+      id: `cold-${day}`,
+      day,
+      title: "냉장 설비 고장",
+      detail: mitigated ? "냉장 체인으로 피해를 막았어요." : "냉장 설비가 고장 나 재료 손실 비용이 발생했어요.",
+      mitigated,
+      cost: mitigated ? 0 : 350,
+    };
+  }
+  const mitigated = level.deliverySpeedup >= 1;
+  return {
+    id: `delay-${day}`,
+    day,
+    title: "공급망 지연",
+    detail: mitigated ? "물류망이 지연을 흡수해 추가 비용이 없었어요." : "납품이 지연되어 긴급 조달 비용이 발생했어요.",
+    mitigated,
+    cost: mitigated ? 0 : 300,
+  };
+}
+
+export function setHqAutoManage(state: BusinessState, enabled: boolean): { state: BusinessState; updated: boolean; reason?: string } {
+  if (!state.headquarters.established) return { state, updated: false, reason: "본사를 먼저 설립해야 해요." };
+  if (typeof enabled !== "boolean") return { state, updated: false, reason: "자동 운영 설정이 올바르지 않아요." };
+  return { state: { ...state, hqAutoManage: enabled }, updated: true };
+}
+
+export function signSupplierContract(
+  state: BusinessState,
+  supplierId: string,
+): { state: BusinessState; signed: boolean; reason?: string } {
+  if (!state.headquarters.established) return { state, signed: false, reason: "본사를 먼저 설립해야 해요." };
+  const supplier = SUPPLIERS.find((item) => item.id === supplierId);
+  if (!supplier) return { state, signed: false, reason: "알 수 없는 공급업체예요." };
+  if (state.cash < HEADQUARTERS_POLICY.supplierContractCost) {
+    return { state, signed: false, reason: "공급 계약 비용이 부족해요." };
+  }
+  return {
+    state: {
+      ...state,
+      cash: state.cash - HEADQUARTERS_POLICY.supplierContractCost,
+      supplierContractId: supplierId,
+    },
+    signed: true,
+  };
+}
+
+export function buyToWarehouse(
+  state: BusinessState,
+  ingredientId: IngredientId,
+  quantity: number,
+): PurchaseResult {
+  if (!state.headquarters.established) return { state, purchased: 0, cost: 0, reason: "본사를 먼저 설립해야 해요." };
+  const definition = getIngredientDefinition(ingredientId);
+  const requested = Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0;
+  const current = getHqWarehouse(state).find((item) => item.id === ingredientId)?.quantity ?? 0;
+  const capacity = definition.capacity * 2;
+  const unitCost = getIngredientUnitCost(state, ingredientId);
+  const purchased = Math.min(requested, Math.max(0, capacity - current), Math.floor(state.cash / unitCost));
+  const cost = Math.round(purchased * unitCost * 100) / 100;
+  if (purchased <= 0) return { state, purchased: 0, cost: 0, reason: "창고 공간이나 현금이 부족해요." };
+  const hqWarehouse = getHqWarehouse(state).map((item) =>
+    item.id === ingredientId ? { ...item, quantity: item.quantity + purchased } : item,
+  );
+  return { state: { ...state, cash: state.cash - cost, hqWarehouse }, purchased, cost };
+}
+
+export function transferWarehouseToStore(
+  state: BusinessState,
+  storeIndex: number,
+  ingredientId: IngredientId,
+  quantity: number,
+): { state: BusinessState; transferred: number; reason?: string } {
+  if (!state.headquarters.established) return { state, transferred: 0, reason: "본사를 먼저 설립해야 해요." };
+  const stores = getAllStores(state);
+  const target = stores[storeIndex];
+  if (!target) return { state, transferred: 0, reason: "옮길 매장을 찾을 수 없어요." };
+  const requested = Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0;
+  const warehouse = getHqWarehouse(state);
+  const available = warehouse.find((item) => item.id === ingredientId)?.quantity ?? 0;
+  const definition = getIngredientDefinition(ingredientId);
+  const stock = getStock(target, ingredientId);
+  const incoming = target.supplierOrders
+    .filter((order) => order.ingredientId === ingredientId && order.status === "pending")
+    .reduce((sum, order) => sum + order.quantity, 0);
+  const capacity = getIngredientCapacity(target, definition);
+  const transferred = Math.min(requested, available, Math.max(0, capacity - stock - incoming));
+  if (transferred <= 0) return { state, transferred: 0, reason: "옮길 재고나 매장 공간이 부족해요." };
+  const batch: IngredientBatch = {
+    id: `warehouse-${state.day}-${ingredientId}-${target.ingredientBatches.length}`,
+    ingredientId,
+    quantity: transferred,
+    purchasedOn: state.day,
+    expiresOn: state.day + definition.shelfLifeDays - 1,
+  };
+  const updateStore = (store: BusinessState): BusinessState => {
+    const ingredientBatches = [...store.ingredientBatches, batch];
+    return { ...store, ingredientBatches, ingredients: summarizeBatches(ingredientBatches) };
+  };
+  const hqWarehouse = warehouse.map((item) =>
+    item.id === ingredientId ? { ...item, quantity: item.quantity - transferred } : item,
+  );
+  if (storeIndex === 0) {
+    return { state: { ...updateStore(state), hqWarehouse }, transferred };
+  }
+  if (storeIndex === 1 && state.secondBranch) {
+    return { state: { ...state, hqWarehouse, secondBranch: updateStore(state.secondBranch) }, transferred };
+  }
+  const extraIndex = storeIndex - 2;
+  const extraBranches = (state.extraBranches ?? []).map((store, index) =>
+    index === extraIndex ? updateStore(store) : store,
+  );
+  return { state: { ...state, hqWarehouse, extraBranches }, transferred };
+}
+
 export function getPurchaseDiscount(state: BusinessState): number {
   return getLogisticsLevel(state).purchaseDiscount;
 }
@@ -2862,6 +3116,10 @@ export function establishHeadquarters(
       secondBranch: state.secondBranch
         ? { ...state.secondBranch, headquarters: { ...headquarters } }
         : null,
+      extraBranches: (state.extraBranches ?? []).map((branch) => ({
+        ...branch,
+        headquarters: { ...headquarters },
+      })),
     },
     established: true,
   };
@@ -2888,6 +3146,10 @@ export function upgradeLogistics(
       secondBranch: state.secondBranch
         ? { ...state.secondBranch, headquarters: { ...headquarters } }
         : null,
+      extraBranches: (state.extraBranches ?? []).map((branch) => ({
+        ...branch,
+        headquarters: { ...headquarters },
+      })),
     },
     upgraded: true,
   };
@@ -3111,8 +3373,8 @@ function estimateStoreFixedCost(store: BusinessState): number {
 }
 
 export function getEstimatedDailyFixedCost(state: BusinessState): number {
-  let total = estimateStoreFixedCost(state);
-  if (state.secondBranch) total += estimateStoreFixedCost(state.secondBranch);
+  let total = getAllStores(state).reduce((sum, store) => sum + estimateStoreFixedCost(store), 0);
+  total += getLogisticsDailyCost(state);
   if (state.finance.loan) total += state.finance.loan.principal * getLoanDailyInterestRate(state);
   return Math.round(total * 100) / 100;
 }
@@ -3307,7 +3569,7 @@ export function getRecoveryAdvice(state: BusinessState): RecoveryTip[] {
       .join(" · ");
     const title =
       branchResults.length > 0 && branchLoss && !mainLoss
-        ? "2호점 적자 원인 점검"
+        ? branchResults.length > 1 ? "지점 적자 원인 점검" : "2호점 적자 원인 점검"
         : branchResults.length > 0 && mainLoss && !branchLoss
           ? "본점 적자 원인 점검"
           : "적자 원인 점검";
@@ -3368,7 +3630,7 @@ const BUSINESS_GOALS: readonly GoalDefinition[] = [
     getDescription: () =>
       `전체 매장 매출을 합쳐 시작 자금의 ${Math.round(GOAL_POLICY.earlyRevenueStartingCashShare * 100)}%만큼 매출을 올려 초반 운영을 안정시켜 보세요.`,
     getTarget: (state) => earlyRevenueTarget(state),
-    getCurrent: (state) => state.totalRevenue + (state.secondBranch?.totalRevenue ?? 0),
+    getCurrent: (state) => getAllStores(state).reduce((sum, store) => sum + store.totalRevenue, 0),
     formatValue: (current, target) => `${formatWon(Math.min(current, target))} / ${formatWon(target)}`,
   },
   {
@@ -3539,7 +3801,11 @@ export function setAutoManage(
   return { state: { ...state, autoManage: enabled }, updated: true };
 }
 
-function createSecondBranchState(state: BusinessState, district: DistrictDefinition): BusinessState {
+function createSecondBranchState(
+  state: BusinessState,
+  district: DistrictDefinition,
+  businessName: string = SECOND_STORE_POLICY.name,
+): BusinessState {
   const base = createInitialState(state.businessType);
   const startDay = Math.max(1, state.day);
   const ingredientBatches = base.ingredientBatches.map((batch) => {
@@ -3553,7 +3819,7 @@ function createSecondBranchState(state: BusinessState, district: DistrictDefinit
   });
   return {
     ...base,
-    businessName: SECOND_STORE_POLICY.name,
+    businessName,
     businessType: state.businessType,
     headquarters: { ...state.headquarters },
     macro: { ...state.macro },
@@ -3572,6 +3838,38 @@ function createSecondBranchState(state: BusinessState, district: DistrictDefinit
     totalRevenue: 0,
     totalNetProfit: 0,
     secondBranch: null,
+    extraBranches: [],
+    supplierContractId: null,
+    hqWarehouse: INGREDIENTS.map((definition) => ({ id: definition.id, quantity: 0 })),
+    hqAutoManage: false,
+    lastSupplyChainEvent: null,
+    companyTotals: undefined,
+  };
+}
+
+export function openAdditionalBranch(
+  state: BusinessState,
+  districtId: DistrictId = STARTING_DISTRICT_ID,
+): { state: BusinessState; opened: boolean; reason?: string } {
+  if (!state.secondBranch) return { state, opened: false, reason: "2호점을 먼저 열어야 해요." };
+  if (!state.headquarters.established) return { state, opened: false, reason: "본사를 먼저 설립해야 해요." };
+  const extras = state.extraBranches ?? [];
+  if (extras.length >= ADDITIONAL_STORE_POLICY.maxExtraStores) {
+    return { state, opened: false, reason: "지점은 최대 4개까지 운영할 수 있어요." };
+  }
+  const district = DISTRICTS.find((item) => item.id === districtId);
+  if (!district) return { state, opened: false, reason: "알 수 없는 상권이에요." };
+  if (state.cash < ADDITIONAL_STORE_POLICY.openingCost) {
+    return { state, opened: false, reason: "추가 매장 개설 비용이 부족해요." };
+  }
+  const name = `우리 ${extras.length + 3}호점`;
+  return {
+    state: {
+      ...state,
+      cash: state.cash - ADDITIONAL_STORE_POLICY.openingCost,
+      extraBranches: [...extras, createSecondBranchState(state, district, name)],
+    },
+    opened: true,
   };
 }
 
@@ -3590,6 +3888,7 @@ export function openSecondBranch(
       ...state,
       cash: state.cash - SECOND_STORE_POLICY.openingCost,
       secondBranch: createSecondBranchState(state, district),
+      extraBranches: state.extraBranches ?? [],
     },
     opened: true,
   };
@@ -3663,7 +3962,10 @@ export function placeSupplierOrder(
   const freeCapacity = Math.max(0, capacity - getStock(state, ingredientId) - pendingQuantity);
   const supplierState = state.suppliers.find((item) => item.supplierId === supplier.id);
   const listedPrice = supplierState?.unitPrice ?? supplier.unitPrice;
-  const unitPrice = Math.round(listedPrice * (1 - getPurchaseDiscount(state)) * 100) / 100;
+  const unitPrice =
+    Math.round(
+      listedPrice * Math.max(0.5, 1 - getPurchaseDiscount(state) - getSupplierContractDiscount(state, supplier.id)) * 100,
+    ) / 100;
   const reliability = supplierState?.reliability ?? supplier.reliability;
   const affordable = Math.floor(state.cash / unitPrice);
   const orderedQuantity = Math.min(requested, freeCapacity, affordable);
@@ -3933,15 +4235,19 @@ function allocateFairServings(
   return new Map(menus.map((menu, index) => [menu.id, sold[index] ?? 0]));
 }
 
-function runSingleBusinessDay(state: BusinessState): BusinessState {
+function runSingleBusinessDay(state: BusinessState, applyCompanyEffects = true): BusinessState {
   const expiredBatches = state.ingredientBatches.filter(
     (batch) => batch.quantity > 0 && batch.expiresOn < state.day,
   );
   const expiredIngredients = summarizeBatches(expiredBatches);
-  const expiredCost = expiredBatches.reduce(
-    (total, batch) => total + batch.quantity * getIngredientUnitCost(state, batch.ingredientId),
+  const purchaseDiscount = getPurchaseDiscount(state);
+  const logistics = getLogisticsLevel(state);
+  const baseExpiredCost = expiredBatches.reduce(
+    (total, batch) => total + batch.quantity * getIngredientDefinition(batch.ingredientId).unitCost,
     0,
   );
+  const expiredCost = baseExpiredCost * (1 - purchaseDiscount) * (1 - logistics.spoilageReduction);
+  const expiredSaved = baseExpiredCost - expiredCost;
   const expiredQuantity = expiredBatches.reduce((sum, batch) => sum + batch.quantity, 0);
   const freshBatches = state.ingredientBatches
     .filter((batch) => batch.expiresOn >= state.day && batch.quantity > 0)
@@ -3981,7 +4287,8 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
     ingredientBatches: freshBatches,
     supplierOrders,
   };
-  const autoActive = isAutoManageActive(workingState);
+  const autoActive =
+    isAutoManageActive(workingState) || Boolean(workingState.hqAutoManage && workingState.headquarters.established);
   let autoCleaned = false;
   if (autoActive && workingState.hygiene < MANAGER_POLICY.autoCleanThreshold) {
     const cleaned = cleanStore(workingState);
@@ -4042,6 +4349,7 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
   let remainingCapacity = Math.min(getServiceCapacity(workingState), getSeatCapacity(workingState));
   let revenue = 0;
   let ingredientCost = 0;
+  let baseIngredientCost = 0;
   let customersServed = 0;
   let discountAmount = 0;
   let adjustedSales = 0;
@@ -4051,7 +4359,9 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
     for (const requirement of menu.recipe) {
       const used = quantity * requirement.quantity;
       consumeIngredient(freshBatches, requirement.ingredientId, used);
-      menuCost += used * getIngredientUnitCost(workingState, requirement.ingredientId);
+      const basePartCost = used * getIngredientDefinition(requirement.ingredientId).unitCost;
+      baseIngredientCost += basePartCost;
+      menuCost += basePartCost * (1 - purchaseDiscount);
     }
     const saleRevenue = quantity * sale.unitPrice;
     const saleDiscount = Math.max(0, quantity * (menu.price - sale.unitPrice));
@@ -4228,10 +4538,17 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
   };
   // 식재료 구매 시 현금은 이미 차감된다. 따라서 손익에는 사용·폐기 원가를 반영하되,
   // 현금 흐름에서는 같은 재료비를 다시 차감하지 않는다.
+  const logisticsCost = applyCompanyEffects ? getLogisticsDailyCost(state) : 0;
+  const supplyChainEvent =
+    applyCompanyEffects && state.headquarters.established ? createSupplyChainEvent(state.day, logistics) : null;
+  const eventCost = supplyChainEvent && !supplyChainEvent.mitigated ? supplyChainEvent.cost : 0;
+  const hqDiscountSaved = baseIngredientCost - ingredientCost + expiredSaved;
   const operatingProfit =
     revenue -
     ingredientCost -
     expiredCost -
+    logisticsCost -
+    eventCost -
     wages -
     rent -
     utilities +
@@ -4253,7 +4570,9 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
     royaltyIncome -
     interestExpense +
     subsidiaryIncome +
-    regionalIncome;
+    regionalIncome -
+    logisticsCost -
+    eventCost;
   let finance: FinanceState = {
     ...state.finance,
     totalTaxPaid: Math.round((state.finance.totalTaxPaid + tax) * 100) / 100,
@@ -4402,6 +4721,10 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
     subsidiaryResults,
     regionalIncome,
     regionalResults,
+    hqDiscountSaved,
+    logisticsCost,
+    eventCost,
+    supplyChainEvent,
   };
 
   return {
@@ -4428,38 +4751,83 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
     acquisition,
     macro,
     marketExpansion,
+    lastSupplyChainEvent: supplyChainEvent,
     history: [report, ...state.history].slice(0, 14),
+  };
+}
+
+function applyDailyCompanyTotals(
+  next: BusinessState,
+  previous: CompanyTotals,
+  reports: readonly DailyReport[],
+): BusinessState {
+  const round = (value: number): number => Math.round(value * 100) / 100;
+  return {
+    ...next,
+    companyTotals: {
+      totalRevenue: round(previous.totalRevenue + reports.reduce((sum, report) => sum + report.revenue, 0)),
+      totalNetProfit: round(previous.totalNetProfit + reports.reduce((sum, report) => sum + report.netProfit, 0)),
+      totalIngredientCost: round(
+        previous.totalIngredientCost + reports.reduce((sum, report) => sum + report.ingredientCost + report.expiredCost, 0),
+      ),
+      totalExpiredCost: round(previous.totalExpiredCost + reports.reduce((sum, report) => sum + report.expiredCost, 0)),
+      hqDiscountSaved: round(previous.hqDiscountSaved + reports.reduce((sum, report) => sum + (report.hqDiscountSaved ?? 0), 0)),
+      logisticsCost: round(previous.logisticsCost + reports.reduce((sum, report) => sum + (report.logisticsCost ?? 0), 0)),
+      eventCost: round(previous.eventCost + reports.reduce((sum, report) => sum + (report.eventCost ?? 0), 0)),
+    },
   };
 }
 
 export function runBusinessDay(state: BusinessState): BusinessState {
   if (state.closedOn !== null) return state;
   const mainYesterday = captureStoreSettings(state);
-  if (!state.secondBranch) {
-    return { ...runSingleBusinessDay(state), yesterdaySettings: mainYesterday };
+  const previousTotals = getCompanyTotals(state);
+  const branches = getBranches(state);
+  if (branches.length === 0) {
+    const single = runSingleBusinessDay(state, true);
+    const singleReport = single.history[0];
+    const withTotals = singleReport ? applyDailyCompanyTotals(single, previousTotals, [singleReport]) : single;
+    return { ...withTotals, yesterdaySettings: mainYesterday };
   }
-  const branchYesterday = captureStoreSettings(state.secondBranch);
+  const branchYesterdays = branches.map((branch) => captureStoreSettings(branch));
   const autoRepayEnabled = state.finance.autoRepay;
-  const mainNext = runSingleBusinessDay({
-    ...state,
-    secondBranch: null,
-    finance: { ...state.finance, autoRepay: false },
-  });
-  const branchInput: BusinessState = {
-    ...state.secondBranch,
-    cash: mainNext.cash,
-    headquarters: { ...state.headquarters },
-    macro: { ...state.macro },
-    secondBranch: null,
-  };
-  const branchNext = runSingleBusinessDay(branchInput);
+  const mainNext = runSingleBusinessDay(
+    {
+      ...state,
+      secondBranch: null,
+      extraBranches: [],
+      finance: { ...state.finance, autoRepay: false },
+    },
+    true,
+  );
+  const branchNexts: BusinessState[] = [];
+  const branchReports: DailyReport[] = [];
+  let runningCash = mainNext.cash;
+  for (const branch of branches) {
+    const branchInput: BusinessState = {
+      ...branch,
+      cash: runningCash,
+      headquarters: { ...state.headquarters },
+      macro: { ...state.macro },
+      hqAutoManage: state.hqAutoManage,
+      secondBranch: null,
+      extraBranches: [],
+      companyTotals: undefined,
+      lastSupplyChainEvent: null,
+    };
+    const branchNext = runSingleBusinessDay(branchInput, false);
+    branchNexts.push(branchNext);
+    runningCash = branchNext.cash;
+    const branchReport = branchNext.history[0];
+    if (branchReport) branchReports.push(branchReport);
+  }
   const mainReport = mainNext.history[0];
-  const branchReport = branchNext.history[0];
-  let finalCash = branchNext.cash;
+  let finalCash = runningCash;
+  const totalBranchTax = branchReports.reduce((sum, report) => sum + report.tax, 0);
   let finance: FinanceState = {
     ...mainNext.finance,
     autoRepay: autoRepayEnabled,
-    totalTaxPaid: Math.round((mainNext.finance.totalTaxPaid + (branchReport?.tax ?? 0)) * 100) / 100,
+    totalTaxPaid: Math.round((mainNext.finance.totalTaxPaid + totalBranchTax) * 100) / 100,
   };
   let loanRepayment = 0;
   if (finance.loan && finance.loan.principal > 0 && autoRepayEnabled) {
@@ -4480,18 +4848,19 @@ export function runBusinessDay(state: BusinessState): BusinessState {
   const cashShortageDays = finalCash < 0 ? state.cashShortageDays + 1 : 0;
   const closedOn =
     finalCash < 0 && cashShortageDays >= BANKRUPTCY_POLICY.maxNegativeCashDays ? state.day : null;
-  const storedBranchHistory = branchNext.history.map((report, index) =>
-    index === 0 ? { ...report, cashAfter: finalCash } : report,
-  );
-  const storedBranch: BusinessState = {
+  const storedBranches = branchNexts.map((branchNext, index) => ({
     ...branchNext,
     cash: 0,
     cashShortageDays: 0,
     closedOn: null,
-    yesterdaySettings: branchYesterday,
-    history: storedBranchHistory,
-  };
-  if (!mainReport || !branchReport) {
+    secondBranch: null,
+    extraBranches: [],
+    yesterdaySettings: branchYesterdays[index] ?? null,
+    history: branchNext.history.map((report, reportIndex) =>
+      reportIndex === 0 ? { ...report, cashAfter: finalCash } : report,
+    ),
+  }));
+  if (!mainReport || branchReports.length !== branches.length) {
     return {
       ...mainNext,
       cash: finalCash,
@@ -4499,24 +4868,30 @@ export function runBusinessDay(state: BusinessState): BusinessState {
       cashShortageDays,
       closedOn,
       yesterdaySettings: mainYesterday,
-      secondBranch: storedBranch,
+      secondBranch: storedBranches[0] ?? null,
+      extraBranches: storedBranches.slice(1),
     };
   }
-  const branchResult: BranchResult = {
-    branchId: "second-branch",
-    branchName: branchNext.businessName,
-    districtId: branchNext.districtId,
-    districtName: getDistrict(branchNext).name,
-    customersServed: branchReport.customersServed,
-    revenue: branchReport.revenue,
-    ingredientCost: branchReport.ingredientCost,
-    wages: branchReport.wages,
-    rent: branchReport.rent,
-    utilities: branchReport.utilities,
-    tax: branchReport.tax,
-    netProfit: branchReport.netProfit,
-  };
-  const combinedOperatingCashFlow = Math.round((mainReport.operatingCashFlow + branchReport.operatingCashFlow) * 100) / 100;
+  const branchResults: BranchResult[] = branchNexts.map((branchNext, index) => {
+    const branchReport = branchReports[index]!;
+    return {
+      branchId: index === 0 ? "second-branch" : `branch-${index + 2}`,
+      branchName: branchNext.businessName,
+      districtId: branchNext.districtId,
+      districtName: getDistrict(branchNext).name,
+      customersServed: branchReport.customersServed,
+      revenue: branchReport.revenue,
+      ingredientCost: branchReport.ingredientCost,
+      wages: branchReport.wages,
+      rent: branchReport.rent,
+      utilities: branchReport.utilities,
+      tax: branchReport.tax,
+      netProfit: branchReport.netProfit,
+    };
+  });
+  const combinedOperatingCashFlow = Math.round(
+    (mainReport.operatingCashFlow + branchReports.reduce((sum, report) => sum + report.operatingCashFlow, 0)) * 100,
+  ) / 100;
   const combinedNetCashFlow = Math.round((combinedOperatingCashFlow - loanRepayment) * 100) / 100;
   const combinedReport: DailyReport = {
     ...mainReport,
@@ -4524,16 +4899,18 @@ export function runBusinessDay(state: BusinessState): BusinessState {
     cashAfter: finalCash,
     loanRepayment,
     netCashFlow: combinedNetCashFlow,
-    branchResults: [branchResult],
+    branchResults,
   };
-  return {
+  const nextState: BusinessState = {
     ...mainNext,
     cash: finalCash,
     finance,
     cashShortageDays,
     closedOn,
     yesterdaySettings: mainYesterday,
-    secondBranch: storedBranch,
+    secondBranch: storedBranches[0] ?? null,
+    extraBranches: storedBranches.slice(1),
     history: [combinedReport, ...mainNext.history.slice(1)],
   };
+  return applyDailyCompanyTotals(nextState, previousTotals, [mainReport, ...branchReports]);
 }

@@ -25,7 +25,7 @@ describe("app smoke", () => {
     expect(mainSource).toContain('hasBranch ? "본점 손익" : "손익"');
     expect(mainSource).toContain('hasBranch ? "전체 현금 순변화" : "현금 순변화"');
     expect(mainSource).toContain('hasBranch ? "전체 현금 흐름" : "현금 흐름"');
-    expect(mainSource).toContain("손익은 본점 기준이고, 현금 흐름은 두 매장을 합산해요");
+    expect(mainSource).toContain("손익은 본점 기준이고, 현금 흐름은 전체 매장을 합산해요");
     expect(mainSource).toContain('label: "세금 합계"');
     expect(mainSource).toContain("전체 매장 최근 영업 기준");
     expect(mainSource).toContain('class="report-basis-note"');

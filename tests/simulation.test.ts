@@ -114,6 +114,21 @@ import {
   type RegionId,
 } from "../src/simulation";
 
+import {
+  ADDITIONAL_STORE_POLICY,
+  buyToWarehouse,
+  createSupplyChainEvent,
+  getBranches,
+  getCompanyTotals,
+  getHqWarehouse,
+  getLogisticsDailyCost,
+  getLogisticsTotalInvested,
+  openAdditionalBranch,
+  setHqAutoManage,
+  signSupplierContract,
+  transferWarehouseToStore,
+} from "../src/simulation";
+
 describe("restaurant menu and ingredient simulation", () => {
   it("starts with three menus and bounded ingredient inventories", () => {
     const state = createInitialState();
@@ -1663,7 +1678,14 @@ describe("headquarters, logistics, and group purchasing", () => {
     expect(getIngredientCapacity(levelTwo.state, INGREDIENTS[0])).toBeGreaterThan(
       getIngredientCapacity(levelOne.state, INGREDIENTS[0]),
     );
-    expect(upgradeLogistics(levelTwo.state).reason).toContain("최고");
+    const levelThree = upgradeLogistics(levelTwo.state);
+    expect(levelThree.upgraded).toBe(true);
+    expect(levelThree.state.headquarters.logisticsLevel).toBe(3);
+    expect(getLogisticsLevel(levelThree.state).spoilageReduction).toBe(LOGISTICS_LEVELS[3].spoilageReduction);
+    const levelFour = upgradeLogistics(levelThree.state);
+    expect(levelFour.upgraded).toBe(true);
+    expect(levelFour.state.headquarters.logisticsLevel).toBe(4);
+    expect(upgradeLogistics(levelFour.state).reason).toContain("최고");
   });
 
   it("applies group purchase discounts to immediate buys and supplier orders", () => {
@@ -1725,7 +1747,20 @@ describe("headquarters, logistics, and group purchasing", () => {
       hqReport.ingredientCost,
       5,
     );
-    expect(hqReport.netProfit).toBeGreaterThan(baseReport.netProfit);
+    expect(hqReport.logisticsCost).toBe(LOGISTICS_LEVELS[2].dailyCost);
+    expect(hqReport.hqDiscountSaved ?? 0).toBeGreaterThan(0);
+    expect(hqReport.netProfit).toBeCloseTo(
+      hqReport.revenue -
+        hqReport.ingredientCost -
+        hqReport.expiredCost -
+        hqReport.wages -
+        hqReport.rent -
+        hqReport.utilities -
+        (hqReport.logisticsCost ?? 0) -
+        hqReport.interestExpense -
+        hqReport.tax,
+      5,
+    );
 
     const expiredBase: BusinessState = {
       ...base,
@@ -1781,6 +1816,81 @@ describe("headquarters, logistics, and group purchasing", () => {
       Math.round(2.1 * (1 - discount) * 100) / 100,
       5,
     );
+  });
+});
+
+describe("chain growth, shared warehouse, contracts, events, and dashboards", () => {
+  it("opens third and fourth stores after headquarters and totals every store", () => {
+    const initial = createInitialState();
+    const branch = openSecondBranch(initial, "station").state;
+    expect(openAdditionalBranch(branch, "station").reason).toContain("본사");
+    const hq = { ...establishHeadquarters(branch).state, cash: 20_000 };
+    const third = openAdditionalBranch(hq, "university");
+    expect(third.opened).toBe(true);
+    expect(third.state.cash).toBe(hq.cash - ADDITIONAL_STORE_POLICY.openingCost);
+    expect(third.state.extraBranches).toHaveLength(1);
+    expect(third.state.extraBranches?.[0]?.businessName).toContain("3호점");
+    const fourth = openAdditionalBranch(third.state, "downtown");
+    expect(fourth.opened).toBe(true);
+    expect(openAdditionalBranch(fourth.state, "station").opened).toBe(false);
+    const next = runBusinessDay(fourth.state);
+    expect(next.history[0].branchResults).toHaveLength(3);
+    const totals = getCompanyTotals(next);
+    expect(totals.totalRevenue).toBeCloseTo(
+      next.history[0].revenue + next.history[0].branchResults.reduce((sum, item) => sum + item.revenue, 0),
+      5,
+    );
+    expect(totals.totalNetProfit).toBeCloseTo(
+      next.history[0].netProfit + next.history[0].branchResults.reduce((sum, item) => sum + item.netProfit, 0),
+      5,
+    );
+  });
+
+  it("buys into the shared warehouse and moves stock to each store", () => {
+    const branch = openSecondBranch(createInitialState(), "station").state;
+    const hq = establishHeadquarters(branch).state;
+    const bought = buyToWarehouse(hq, "rice", 40);
+    expect(bought.purchased).toBe(40);
+    expect(getHqWarehouse(bought.state).find((item) => item.id === "rice")?.quantity).toBe(40);
+    const toMain = transferWarehouseToStore(bought.state, 0, "rice", 20);
+    expect(toMain.transferred).toBe(20);
+    expect(getHqWarehouse(toMain.state).find((item) => item.id === "rice")?.quantity).toBe(20);
+    const toBranch = transferWarehouseToStore(toMain.state, 1, "rice", 20);
+    expect(toBranch.transferred).toBe(20);
+    expect(getHqWarehouse(toBranch.state).find((item) => item.id === "rice")?.quantity).toBe(0);
+  });
+
+  it("signs supplier contracts and reduces order prices", () => {
+    const hq = establishHeadquarters(openSecondBranch(createInitialState(), "station").state).state;
+    const before = placeSupplierOrder(hq, "pork", 20);
+    const signed = signSupplierContract(hq, "butcher");
+    expect(signed.signed).toBe(true);
+    const after = placeSupplierOrder(signed.state, "pork", 20);
+    expect(after.order?.unitPrice).toBeCloseTo(
+      Math.round((before.order?.unitPrice ?? 0) * 0.95 * 100) / 100,
+      5,
+    );
+  });
+
+  it("turns on chain auto operation and applies logistics events and costs", () => {
+    const branch = openSecondBranch(createInitialState(), "station").state;
+    expect(setHqAutoManage(branch, true).updated).toBe(false);
+    const hq = establishHeadquarters(branch).state;
+    expect(setHqAutoManage(hq, true).state.hqAutoManage).toBe(true);
+    expect(getLogisticsTotalInvested(hq)).toBe(HEADQUARTERS_POLICY.openingCost);
+    expect(getLogisticsDailyCost(hq)).toBe(0);
+    const dayFiveLevelZero = createSupplyChainEvent(5, LOGISTICS_LEVELS[0]);
+    const dayFiveLevelTwo = createSupplyChainEvent(5, LOGISTICS_LEVELS[2]);
+    const dayTenLevelTwo = createSupplyChainEvent(10, LOGISTICS_LEVELS[2]);
+    const dayTenLevelThree = createSupplyChainEvent(10, LOGISTICS_LEVELS[3]);
+    expect(dayFiveLevelZero?.cost).toBeGreaterThan(0);
+    expect(dayFiveLevelTwo?.mitigated).toBe(true);
+    expect(dayTenLevelTwo?.cost).toBeGreaterThan(0);
+    expect(dayTenLevelThree?.mitigated).toBe(true);
+    const dayFive = runBusinessDay({ ...hq, day: 5 });
+    expect(dayFive.history[0].supplyChainEvent?.day).toBe(5);
+    expect(dayFive.history[0].eventCost).toBe(300);
+    expect(dayFive.lastSupplyChainEvent?.day).toBe(5);
   });
 });
 

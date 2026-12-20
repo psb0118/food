@@ -534,7 +534,18 @@ function isBusinessState(value: unknown, depth = 0): value is BusinessState {
     Array.isArray(value.history) &&
     value.history.every(isDailyReport) &&
     (value.yesterdaySettings === null || isStoreSettingsSnapshot(value.yesterdaySettings)) &&
-    (secondBranch === null || isBusinessState(secondBranch, depth + 1))
+    (secondBranch === null || isBusinessState(secondBranch, depth + 1)) &&
+    (value.extraBranches === undefined ||
+      (Array.isArray(value.extraBranches) &&
+        value.extraBranches.length <= 2 &&
+        value.extraBranches.every((branch) => isBusinessState(branch, depth + 1)))) &&
+    (value.supplierContractId === undefined ||
+      value.supplierContractId === null ||
+      isString(value.supplierContractId)) &&
+    (value.hqWarehouse === undefined ||
+      (Array.isArray(value.hqWarehouse) && value.hqWarehouse.every(isIngredientStock))) &&
+    (value.hqAutoManage === undefined || typeof value.hqAutoManage === "boolean") &&
+    (value.companyTotals === undefined || isRecord(value.companyTotals))
   );
 }
 
