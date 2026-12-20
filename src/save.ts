@@ -9,6 +9,10 @@ import {
 } from "./simulation";
 
 export const SAVE_STORAGE_KEY = "everworld-business-save";
+export const SAVE_BACKUP_KEY = "everworld-business-save-backup";
+export const SAVE_SLOT_IDS = [1, 2, 3] as const;
+export type SaveSlotId = (typeof SAVE_SLOT_IDS)[number];
+export const SAVE_SLOT_PREFIX = "everworld-business-save-slot-";
 export const SAVE_VERSION = 7;
 
 export interface SaveEnvelope {
@@ -946,14 +950,83 @@ export function parseSave(raw: string | null): SaveLoadResult {
   return { ok: true, state: migrated.state, savedAt: migrated.savedAt };
 }
 
-export function loadSave(storage: SaveStorage): SaveLoadResult {
+export function getSlotStorageKey(slot: SaveSlotId): string {
+  return `${SAVE_SLOT_PREFIX}${slot}`;
+}
+
+function getRawEnvelopeVersion(raw: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return null;
+    return typeof parsed.version === "number" && Number.isInteger(parsed.version) ? parsed.version : null;
+  } catch {
+    return null;
+  }
+}
+
+export function backupRawSave(storage: SaveStorage, raw: string): boolean {
+  try {
+    storage.setItem(SAVE_BACKUP_KEY, raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function backupLegacyRaw(storage: SaveStorage, raw: string): boolean {
+  const version = getRawEnvelopeVersion(raw);
+  if (version === null || version >= SAVE_VERSION) return false;
+  return backupRawSave(storage, raw);
+}
+
+function loadSaveFromKey(storage: SaveStorage, key: string, backupLegacy: boolean): SaveLoadResult {
   let raw: string | null;
   try {
-    raw = storage.getItem(SAVE_STORAGE_KEY);
+    raw = storage.getItem(key);
   } catch {
     return { ok: false, reason: "unreadable", message: "브라우저 저장소를 읽을 수 없어요." };
   }
-  return parseSave(raw);
+  const parsed = parseSave(raw);
+  if (parsed.ok && backupLegacy && raw !== null) backupLegacyRaw(storage, raw);
+  return parsed;
+}
+
+export function loadSave(storage: SaveStorage): SaveLoadResult {
+  return loadSaveFromKey(storage, SAVE_STORAGE_KEY, true);
+}
+
+export function saveToSlot(
+  storage: SaveStorage,
+  slot: SaveSlotId,
+  state: BusinessState,
+  savedAt: string = new Date().toISOString(),
+): SaveWriteResult {
+  if (!isBusinessState(state)) {
+    return { ok: false, message: "저장할 수 없는 게임 상태예요." };
+  }
+  try {
+    storage.setItem(getSlotStorageKey(slot), serializeSave(state, savedAt));
+    return { ok: true, savedAt };
+  } catch {
+    return { ok: false, message: "브라우저 저장소에 저장하지 못했어요." };
+  }
+}
+
+export function loadSlotSave(storage: SaveStorage, slot: SaveSlotId): SaveLoadResult {
+  return loadSaveFromKey(storage, getSlotStorageKey(slot), true);
+}
+
+export function clearSlotSave(storage: SaveStorage, slot: SaveSlotId): boolean {
+  try {
+    storage.removeItem(getSlotStorageKey(slot));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadBackupSave(storage: SaveStorage): SaveLoadResult {
+  return loadSaveFromKey(storage, SAVE_BACKUP_KEY, false);
 }
 
 export function writeSave(

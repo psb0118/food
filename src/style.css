@@ -381,14 +381,103 @@ input[type="checkbox"]:disabled {
   font-weight: 700;
 }
 
-.new-game-button {
+.new-game-button,
+.save-manager-button {
   font-size: 11.5px;
   padding: 6px 11px;
   border-radius: 7px;
 }
 
-.new-game-button:hover:not(:disabled) {
+.new-game-button:hover:not(:disabled),
+.save-manager-button:hover:not(:disabled) {
   background: var(--yellow-soft);
+}
+
+.save-dialog {
+  width: min(680px, calc(100% - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 6px 0 var(--ink);
+  overflow: auto;
+}
+
+.save-dialog::backdrop {
+  background: rgba(19, 24, 42, 0.55);
+}
+
+.save-dialog-card {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+}
+
+.save-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.save-dialog-head h2 {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 400;
+}
+
+.save-dialog-body {
+  display: grid;
+  gap: 12px;
+}
+
+.save-dialog-notice {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.save-dialog-notice.error {
+  border-color: var(--red);
+  color: var(--red);
+  font-weight: 700;
+}
+
+.save-subsection {
+  display: grid;
+  gap: 8px;
+}
+
+.save-subsection h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.save-slot {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.save-slot-actions,
+.save-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.save-dialog .menu-delete {
+  padding: 8px 11px;
 }
 
 /* ---------- 기본 레이아웃 ---------- */
@@ -3993,7 +4082,8 @@ input[type="checkbox"]:disabled {
   color: #fffdf8;
 }
 
-.top-shell .new-game-button {
+.top-shell .new-game-button,
+.top-shell .save-manager-button {
   color: var(--text-on-accent);
   background: #343951;
   border-color: #747a94;

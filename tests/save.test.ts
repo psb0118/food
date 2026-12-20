@@ -8,12 +8,19 @@ import {
   type BusinessState,
 } from "../src/simulation";
 import {
+  SAVE_BACKUP_KEY,
+  SAVE_SLOT_IDS,
   SAVE_STORAGE_KEY,
   SAVE_VERSION,
   clearSave,
+  clearSlotSave,
+  getSlotStorageKey,
+  loadBackupSave,
   loadSave,
+  loadSlotSave,
   migrateSaveData,
   parseSave,
+  saveToSlot,
   serializeSave,
   writeSave,
   type SaveStorage,
@@ -605,6 +612,69 @@ describe("save data", () => {
     expect(migrateSaveData({ ...raw, version: 3 }, 2, {})).toBeNull();
   });
 
+  it("saves, overwrites, loads, and clears separate manual slots", () => {
+    const storage = new MemoryStorage();
+    const stateA = runBusinessDay(createInitialState("restaurant"));
+    const stateB = runBusinessDay(createInitialState("cafe"));
+    const savedAtA = "2026-12-19T03:00:00.000Z";
+    const savedAtB = "2026-12-19T04:00:00.000Z";
+    expect(SAVE_SLOT_IDS).toEqual([1, 2, 3]);
+    expect(saveToSlot(storage, 1, stateA, savedAtA)).toEqual({ ok: true, savedAt: savedAtA });
+    expect(saveToSlot(storage, 2, stateB, savedAtB)).toEqual({ ok: true, savedAt: savedAtB });
+    expect(storage.getItem(getSlotStorageKey(1))).not.toBeNull();
+    expect(storage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+    expect(loadSlotSave(storage, 1)).toEqual({ ok: true, state: stateA, savedAt: savedAtA });
+    expect(loadSlotSave(storage, 2)).toEqual({ ok: true, state: stateB, savedAt: savedAtB });
+    expect(loadSlotSave(storage, 3)).toMatchObject({ ok: false, reason: "empty" });
+    expect(saveToSlot(storage, 1, stateB).ok).toBe(true);
+    const overwritten = loadSlotSave(storage, 1);
+    expect(overwritten.ok).toBe(true);
+    if (overwritten.ok) expect(overwritten.state.businessType).toBe("cafe");
+    expect(clearSlotSave(storage, 1)).toBe(true);
+    expect(loadSlotSave(storage, 1)).toMatchObject({ ok: false, reason: "empty" });
+    expect(loadSlotSave(storage, 2).ok).toBe(true);
+    expect(saveToSlot(storage, 2, { ...stateB, day: 0 })).toMatchObject({ ok: false });
+  });
+
+  it("backups up legacy saves before migration and restores them", () => {
+    const storage = new MemoryStorage();
+    const state = runBusinessDay(createInitialState("restaurant"));
+    const legacyEnvelope = {
+      ...(JSON.parse(serializeSave(state, "2026-12-19T05:00:00.000Z")) as Record<string, unknown>),
+      version: SAVE_VERSION - 1,
+    };
+    const legacyRaw = JSON.stringify(legacyEnvelope);
+    storage.setItem(SAVE_STORAGE_KEY, legacyRaw);
+    const loaded = loadSave(storage);
+    expect(loaded.ok).toBe(true);
+    expect(storage.getItem(SAVE_BACKUP_KEY)).toBe(legacyRaw);
+    const backup = loadBackupSave(storage);
+    expect(backup.ok).toBe(true);
+    if (backup.ok) expect(backup.state).toEqual(state);
+
+    const newerState = runBusinessDay(createInitialState("cafe"));
+    expect(writeSave(storage, newerState, "2026-12-19T06:00:00.000Z").ok).toBe(true);
+    const loadedNewer = loadSave(storage);
+    expect(loadedNewer.ok).toBe(true);
+    expect(storage.getItem(SAVE_BACKUP_KEY)).toBe(legacyRaw);
+
+    const slotLegacyRaw = JSON.stringify({
+      ...legacyEnvelope,
+      savedAt: "2026-12-19T05:30:00.000Z",
+      state: { ...state, cash: 999 },
+    });
+    storage.setItem(getSlotStorageKey(2), slotLegacyRaw);
+    const slotLoaded = loadSlotSave(storage, 2);
+    expect(slotLoaded.ok).toBe(true);
+    expect(storage.getItem(SAVE_BACKUP_KEY)).toBe(slotLegacyRaw);
+    expect(loadBackupSave(storage).ok).toBe(true);
+
+    const brokenStorage = new MemoryStorage();
+    brokenStorage.setItem(SAVE_STORAGE_KEY, "{broken");
+    expect(loadSave(brokenStorage)).toMatchObject({ ok: false, reason: "invalid" });
+    expect(brokenStorage.getItem(SAVE_BACKUP_KEY)).toBeNull();
+  });
+
   it("handles storage read and write failures safely", () => {
     const storage = new MemoryStorage();
     const state = createInitialState("restaurant");
@@ -614,5 +684,10 @@ describe("save data", () => {
     storage.failReads = false;
     storage.failWrites = true;
     expect(writeSave(storage, state)).toMatchObject({ ok: false });
+    expect(saveToSlot(storage, 1, state)).toMatchObject({ ok: false });
+    storage.failWrites = false;
+    storage.failReads = true;
+    expect(loadSlotSave(storage, 1)).toMatchObject({ ok: false, reason: "unreadable" });
+    expect(loadBackupSave(storage)).toMatchObject({ ok: false, reason: "unreadable" });
   });
 });

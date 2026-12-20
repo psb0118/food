@@ -144,7 +144,22 @@ import {
   getStaffDismissalConfirmation,
   type ConfirmationCopy,
 } from "./feedback";
-import { clearSave, loadSave, writeSave, type SaveLoadResult } from "./save";
+import {
+  SAVE_SLOT_IDS,
+  backupLegacyRaw,
+  clearSave,
+  clearSlotSave,
+  getSlotStorageKey,
+  loadBackupSave,
+  loadSave,
+  loadSlotSave,
+  parseSave,
+  saveToSlot,
+  serializeSave,
+  writeSave,
+  type SaveLoadResult,
+  type SaveSlotId,
+} from "./save";
 import { buildStoreSceneModel, createStoreScene, type StoreSceneController } from "./storeScene";
 import { SCREEN_TABS, getScreenForTargetId, resolveInitialScreen, type ScreenId } from "./uiScreens";
 import { getModalTabTarget } from "./modalAccessibility";
@@ -298,6 +313,7 @@ app.innerHTML = `
     </div>
     <div class="save-controls">
       <span id="saveStatus" class="save-status" role="status">자동 저장</span>
+      <button id="saveManagerButton" type="button" class="save-manager-button">저장 관리</button>
       <button id="newGame" type="button" class="new-game-button">새 게임</button>
     </div>
   </header>
@@ -542,6 +558,16 @@ app.innerHTML = `
       </div>
     </form>
   </dialog>
+  <dialog id="saveDialog" class="save-dialog" aria-labelledby="saveDialogTitle">
+    <div class="save-dialog-card">
+      <div class="save-dialog-head">
+        <div>${eyebrow("저장 관리")}<h2 id="saveDialogTitle">세이브 슬롯과 백업</h2></div>
+        <button type="button" id="saveDialogClose" class="confirm-cancel">닫기</button>
+      </div>
+      <div id="saveDialogBody" class="save-dialog-body"></div>
+    </div>
+  </dialog>
+  <input id="saveImportInput" type="file" accept=".json,application/json" hidden>
 `;
 
 const $ = <T extends HTMLElement>(selector: string): T => {
@@ -1767,6 +1793,8 @@ function renderClosure(health: FinancialHealth, tips: RecoveryTip[]): void {
 }
 
 function resetGame(): void {
+  const saveDialog = $<HTMLDialogElement>("#saveDialog");
+  if (saveDialog.open) saveDialog.close();
   const storage = getSaveStorage();
   if (storage) clearSave(storage);
   gameStarted = false;
@@ -2028,6 +2056,263 @@ function persistState(): void {
   const result = writeSave(storage, state);
   if (result.ok) showSaveStatus("자동 저장됨", result.savedAt);
   else showSaveStatus("저장 실패", result.message, true);
+}
+
+let saveDialogNotice = "";
+let saveDialogNoticeError = false;
+
+function isSaveSlotId(value: number): value is SaveSlotId {
+  return (SAVE_SLOT_IDS as readonly number[]).includes(value);
+}
+
+function formatSaveDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("ko-KR", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function describeSaveResult(result: SaveLoadResult): string {
+  if (!result.ok) return result.reason === "empty" ? "비어 있음" : result.message;
+  const item = result.state;
+  const type = getBusinessType(item.businessType);
+  const closed = item.closedOn !== null ? " · 폐업" : "";
+  return `${type.name} · ${item.businessName} · 제 ${item.day}일 · ${money(item.cash)}${closed}`;
+}
+
+function readSlotSaveInfo(slot: SaveSlotId): SaveLoadResult {
+  const storage = getSaveStorage();
+  if (!storage) {
+    return { ok: false, reason: "unreadable", message: "브라우저 저장소를 사용할 수 없어요." };
+  }
+  try {
+    return parseSave(storage.getItem(getSlotStorageKey(slot)));
+  } catch {
+    return { ok: false, reason: "unreadable", message: "브라우저 저장소를 읽을 수 없어요." };
+  }
+}
+
+function readBackupInfo(): SaveLoadResult {
+  const storage = getSaveStorage();
+  if (!storage) {
+    return { ok: false, reason: "unreadable", message: "브라우저 저장소를 사용할 수 없어요." };
+  }
+  return loadBackupSave(storage);
+}
+
+function renderSaveDialog(): void {
+  const body = $<HTMLDivElement>("#saveDialogBody");
+  const currentType = getBusinessType(state.businessType);
+  const currentLabel = gameStarted
+    ? `${currentType.name} · ${state.businessName} · 제 ${state.day}일 · ${money(state.cash)}`
+    : "새 게임을 시작한 뒤 저장할 수 있어요.";
+  const slots = SAVE_SLOT_IDS.map((slot) => {
+    const result = readSlotSaveInfo(slot);
+    const loaded = result.ok;
+    return `
+      <article class="save-slot">
+        <div class="branch-top"><strong>슬롯 ${slot}</strong><span>${loaded ? escapeHtml(formatSaveDateTime(result.savedAt)) : "비어 있음"}</span></div>
+        <small>${loaded ? escapeHtml(describeSaveResult(result)) : "현재 게임을 저장할 수 있어요."}</small>
+        <div class="save-slot-actions">
+          <button type="button" class="buy-button" data-save-slot="${slot}" ${gameStarted ? "" : "disabled"}>${loaded ? "덮어쓰기" : "저장"}</button>
+          <button type="button" class="buy-button" data-load-slot="${slot}" ${loaded ? "" : "disabled"}>불러오기</button>
+          <button type="button" class="menu-delete" data-delete-slot="${slot}" ${loaded ? "" : "disabled"}>삭제</button>
+        </div>
+      </article>
+    `;
+  }).join("");
+  const backup = readBackupInfo();
+  const backupCard = backup.ok
+    ? `
+      <div class="branch-top"><strong>업데이트 전 자동 백업</strong><span>복원 가능</span></div>
+      <small>${escapeHtml(describeSaveResult(backup))} · ${escapeHtml(formatSaveDateTime(backup.savedAt))}</small>
+      <div class="save-actions-row"><button type="button" class="buy-button" data-restore-backup>백업 복원</button></div>
+    `
+    : `
+      <div class="branch-top"><strong>업데이트 전 자동 백업</strong><span>백업 없음</span></div>
+      <small>구버전 세이브를 불러오면 업데이트 전 원본을 자동으로 보관해요.</small>
+    `;
+  const notice = saveDialogNotice || "세이브는 이 브라우저에 저장돼요. JSON 파일로 내보내 다른 기기에서도 불러올 수 있어요.";
+  body.innerHTML = `
+    <div id="saveDialogNotice" class="save-dialog-notice${saveDialogNoticeError ? " error" : ""}" role="status">${escapeHtml(notice)}</div>
+    <section class="hq-card">
+      <div class="branch-top"><strong>현재 게임</strong><span>${gameStarted ? `제 ${state.day}일 · ${money(state.cash)}` : "시작 전"}</span></div>
+      <small>${escapeHtml(currentLabel)}</small>
+      <div class="save-actions-row">
+        <button type="button" class="buy-button" data-export-save ${gameStarted ? "" : "disabled"}>JSON 내보내기</button>
+        <button type="button" class="buy-button" data-import-save>JSON 가져오기</button>
+      </div>
+    </section>
+    <section class="save-subsection"><h3>세이브 슬롯 ${SAVE_SLOT_IDS.length}개</h3>${slots}</section>
+    <section class="hq-card">${backupCard}</section>
+  `;
+}
+
+function updateSaveDialogNotice(message: string, isError = false): void {
+  saveDialogNotice = message;
+  saveDialogNoticeError = isError;
+  const notice = document.querySelector<HTMLDivElement>("#saveDialogNotice");
+  if (!notice) return;
+  notice.textContent = message;
+  notice.classList.toggle("error", isError);
+}
+
+function openSaveDialog(): void {
+  saveDialogNotice = "";
+  saveDialogNoticeError = false;
+  renderSaveDialog();
+  const dialog = $<HTMLDialogElement>("#saveDialog");
+  if (!dialog.open) dialog.showModal();
+  $("#saveDialogClose").focus();
+}
+
+function closeSaveDialog(): void {
+  const dialog = $<HTMLDialogElement>("#saveDialog");
+  if (dialog.open) dialog.close();
+}
+
+function applyLoadedState(next: BusinessState): void {
+  state = next;
+  gameStarted = true;
+  selectedBusinessType = next.businessType;
+  activeStore = "main";
+  expandedPanels.clear();
+  openReportDays.clear();
+  $("#startupScreen").classList.add("hidden");
+  $("#closureScreen").classList.add("hidden");
+  render();
+  updateMenuCostPreview();
+}
+
+function exportSaveFile(): void {
+  if (!gameStarted) {
+    updateSaveDialogNotice("새 게임을 시작한 뒤 내보낼 수 있어요.", true);
+    return;
+  }
+  const blob = new Blob([serializeSave(state)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `everworld-business-save-day-${state.day}.json`;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  updateSaveDialogNotice("세이브 JSON 파일을 내보냈어요.");
+}
+
+function confirmReplaceSave(title: string, confirmLabel: string): Promise<boolean> {
+  return askConfirmation({
+    title,
+    message: "현재 자동 저장된 게임은 선택한 세이브로 바뀌어요.",
+    confirmLabel,
+    cancelLabel: "취소",
+  });
+}
+
+function handleSlotSave(slot: SaveSlotId): void {
+  if (!gameStarted) {
+    updateSaveDialogNotice("새 게임을 시작한 뒤 저장할 수 있어요.", true);
+    return;
+  }
+  const storage = getSaveStorage();
+  if (!storage) {
+    updateSaveDialogNotice("브라우저 저장소를 사용할 수 없어요.", true);
+    return;
+  }
+  const result = saveToSlot(storage, slot, state);
+  if (!result.ok) {
+    updateSaveDialogNotice(result.message, true);
+    return;
+  }
+  saveDialogNotice = `슬롯 ${slot}에 저장했어요.`;
+  saveDialogNoticeError = false;
+  renderSaveDialog();
+}
+
+async function handleSlotLoad(slot: SaveSlotId): Promise<void> {
+  const storage = getSaveStorage();
+  if (!storage) {
+    updateSaveDialogNotice("브라우저 저장소를 사용할 수 없어요.", true);
+    return;
+  }
+  const result = loadSlotSave(storage, slot);
+  if (!result.ok) {
+    updateSaveDialogNotice(result.message, true);
+    return;
+  }
+  const confirmed = !gameStarted || (await confirmReplaceSave(`슬롯 ${slot}을 불러올까요?`, "불러오기"));
+  if (!confirmed) return;
+  closeSaveDialog();
+  applyLoadedState(result.state);
+  showMessage(`슬롯 ${slot}을 불러왔어요.`);
+}
+
+async function handleSlotDelete(slot: SaveSlotId): Promise<void> {
+  const confirmed = await askConfirmation({
+    title: `슬롯 ${slot}을 삭제할까요?`,
+    message: "슬롯에 저장된 게임은 되돌릴 수 없어요.",
+    confirmLabel: "삭제",
+    cancelLabel: "취소",
+  });
+  if (!confirmed) return;
+  const storage = getSaveStorage();
+  if (!storage) {
+    updateSaveDialogNotice("브라우저 저장소를 사용할 수 없어요.", true);
+    return;
+  }
+  if (!clearSlotSave(storage, slot)) {
+    updateSaveDialogNotice("슬롯을 삭제하지 못했어요.", true);
+    return;
+  }
+  saveDialogNotice = `슬롯 ${slot}을 삭제했어요.`;
+  saveDialogNoticeError = false;
+  renderSaveDialog();
+}
+
+async function handleBackupRestore(): Promise<void> {
+  const storage = getSaveStorage();
+  if (!storage) {
+    updateSaveDialogNotice("브라우저 저장소를 사용할 수 없어요.", true);
+    return;
+  }
+  const result = loadBackupSave(storage);
+  if (!result.ok) {
+    updateSaveDialogNotice(result.reason === "empty" ? "복원할 백업이 없어요." : result.message, true);
+    return;
+  }
+  const confirmed = !gameStarted || (await confirmReplaceSave("업데이트 전 백업을 복원할까요?", "복원"));
+  if (!confirmed) return;
+  closeSaveDialog();
+  applyLoadedState(result.state);
+  showMessage("업데이트 전 백업을 복원했어요.");
+}
+
+async function handleImportFile(file: File): Promise<void> {
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    updateSaveDialogNotice("세이브 파일을 읽을 수 없어요.", true);
+    return;
+  }
+  const parsed = parseSave(text);
+  if (!parsed.ok) {
+    updateSaveDialogNotice(parsed.message, true);
+    return;
+  }
+  const confirmed = !gameStarted || (await confirmReplaceSave("세이브 파일을 가져올까요?", "가져오기"));
+  if (!confirmed) return;
+  const storage = getSaveStorage();
+  if (storage) backupLegacyRaw(storage, text);
+  closeSaveDialog();
+  applyLoadedState(parsed.state);
+  showMessage("세이브 파일을 가져왔어요.");
 }
 
 let actionMessageTimer: number | undefined;
@@ -2755,6 +3040,53 @@ $("#startBusiness").addEventListener("click", () => {
 
 $("#newGame").addEventListener("click", async () => {
   if (await askConfirmation(getNewGameConfirmation())) resetGame();
+});
+
+$("#saveManagerButton").addEventListener("click", openSaveDialog);
+$("#saveDialogClose").addEventListener("click", closeSaveDialog);
+const saveDialog = $<HTMLDialogElement>("#saveDialog");
+saveDialog.addEventListener("click", (event) => {
+  if (event.target === saveDialog) closeSaveDialog();
+});
+$("#saveDialogBody").addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  const saveSlotButton = target.closest<HTMLButtonElement>("[data-save-slot]");
+  if (saveSlotButton) {
+    const slot = Number(saveSlotButton.dataset.saveSlot);
+    if (isSaveSlotId(slot)) handleSlotSave(slot);
+    return;
+  }
+  const loadSlotButton = target.closest<HTMLButtonElement>("[data-load-slot]");
+  if (loadSlotButton) {
+    const slot = Number(loadSlotButton.dataset.loadSlot);
+    if (isSaveSlotId(slot)) void handleSlotLoad(slot);
+    return;
+  }
+  const deleteSlotButton = target.closest<HTMLButtonElement>("[data-delete-slot]");
+  if (deleteSlotButton) {
+    const slot = Number(deleteSlotButton.dataset.deleteSlot);
+    if (isSaveSlotId(slot)) void handleSlotDelete(slot);
+    return;
+  }
+  if (target.closest("[data-export-save]")) {
+    exportSaveFile();
+    return;
+  }
+  if (target.closest("[data-import-save]")) {
+    $<HTMLInputElement>("#saveImportInput").click();
+    return;
+  }
+  if (target.closest("[data-restore-backup]")) {
+    void handleBackupRestore();
+  }
+});
+$("#saveImportInput").addEventListener("change", (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement)) return;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file) void handleImportFile(file);
 });
 
 $("#restartAfterClosure").addEventListener("click", resetGame);
