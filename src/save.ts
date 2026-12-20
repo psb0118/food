@@ -8,7 +8,7 @@ import {
 } from "./simulation";
 
 export const SAVE_STORAGE_KEY = "everworld-business-save";
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 export interface SaveEnvelope {
   version: number;
@@ -64,9 +64,31 @@ function addYesterdaySettings(state: unknown): unknown {
   return next;
 }
 
+function addBranchTaxToFinance(state: unknown): unknown {
+  if (!isRecord(state)) return state;
+  const finance = state.finance;
+  const branch = state.secondBranch;
+  if (!isRecord(finance) || !isRecord(branch)) return state;
+  const branchFinance = branch.finance;
+  if (!isRecord(branchFinance)) return state;
+  const totalTaxPaid = finance.totalTaxPaid;
+  const branchTotalTaxPaid = branchFinance.totalTaxPaid;
+  if (!isFiniteNumber(totalTaxPaid) || !isFiniteNumber(branchTotalTaxPaid) || branchTotalTaxPaid <= 0) {
+    return state;
+  }
+  return {
+    ...state,
+    finance: {
+      ...finance,
+      totalTaxPaid: Math.round((totalTaxPaid + branchTotalTaxPaid) * 100) / 100,
+    },
+  };
+}
+
 const SAVE_MIGRATIONS: Readonly<Record<number, SaveMigration>> = {
   1: (data) => ({ ...data, version: 2, state: addCashRiskFields(data.state) }),
   2: (data) => ({ ...data, version: 3, state: addYesterdaySettings(data.state) }),
+  3: (data) => ({ ...data, version: 4, state: addBranchTaxToFinance(data.state) }),
 };
 
 const businessTypeIds = new Set<string>(BUSINESS_TYPES.map((item) => item.id));

@@ -1550,6 +1550,35 @@ describe("second store and branch profit and loss", () => {
     expect(dayTwo.cash).toBe(branchReportTwo.cashAfter);
   });
 
+  it("adds second store tax to the parent's cumulative tax paid", () => {
+    const initial = createInitialState();
+    const opened = openSecondBranch(initial, "station").state;
+    const dayOne = runBusinessDay(opened);
+    const mainReportOne = dayOne.history[0];
+    const branchOne = dayOne.secondBranch;
+    if (!mainReportOne || !branchOne) throw new Error("missing first day results");
+    const branchReportOne = branchOne.history[0];
+    if (!branchReportOne) throw new Error("missing branch report");
+    expect(branchReportOne.tax).toBeGreaterThan(0);
+    expect(dayOne.finance.totalTaxPaid).toBeCloseTo(mainReportOne.tax + branchReportOne.tax, 5);
+    expect(branchOne.finance.totalTaxPaid).toBeCloseTo(branchReportOne.tax, 5);
+
+    const dayTwo = runBusinessDay(dayOne);
+    const mainReportTwo = dayTwo.history[0];
+    const branchTwo = dayTwo.secondBranch;
+    if (!mainReportTwo || !branchTwo) throw new Error("missing second day results");
+    const branchReportTwo = branchTwo.history[0];
+    if (!branchReportTwo) throw new Error("missing branch report");
+    expect(dayTwo.finance.totalTaxPaid).toBeCloseTo(
+      dayOne.finance.totalTaxPaid + mainReportTwo.tax + branchReportTwo.tax,
+      5,
+    );
+    expect(branchTwo.finance.totalTaxPaid).toBeCloseTo(
+      branchOne.finance.totalTaxPaid + branchReportTwo.tax,
+      5,
+    );
+  });
+
   it("uses the chosen branch district for rent and district details", () => {
     const initial = createInitialState();
     const opened = openSecondBranch(initial, "downtown").state;

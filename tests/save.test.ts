@@ -219,7 +219,7 @@ describe("save data", () => {
       }),
     );
 
-    expect(SAVE_VERSION).toBe(3);
+    expect(SAVE_VERSION).toBe(4);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.state.cashShortageDays).toBe(0);
@@ -251,6 +251,38 @@ describe("save data", () => {
     if (parsed.ok) {
       expect(parsed.state.yesterdaySettings).toBeNull();
       expect(parsed.state.secondBranch?.yesterdaySettings).toBeNull();
+    }
+  });
+
+  it("migrates version 3 saves by adding second store tax to cumulative tax", () => {
+    const state = createInitialState("restaurant");
+    const branch = createInitialState("restaurant");
+    const legacyState: Record<string, unknown> = {
+      ...state,
+      finance: { ...state.finance, totalTaxPaid: 42.5 },
+      secondBranch: {
+        ...branch,
+        finance: { ...branch.finance, totalTaxPaid: 17.25 },
+      },
+    };
+
+    const parsed = parseSave(
+      JSON.stringify({
+        version: 3,
+        savedAt: "2026-12-19T01:00:00.000Z",
+        state: legacyState,
+      }),
+    );
+
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.state.finance.totalTaxPaid).toBeCloseTo(59.75, 5);
+      expect(parsed.state.secondBranch?.finance.totalTaxPaid).toBeCloseTo(17.25, 5);
+      const savedAgain = parseSave(serializeSave(parsed.state));
+      expect(savedAgain.ok).toBe(true);
+      if (savedAgain.ok) {
+        expect(savedAgain.state.finance.totalTaxPaid).toBeCloseTo(59.75, 5);
+      }
     }
   });
 

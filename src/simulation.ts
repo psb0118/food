@@ -4425,7 +4425,11 @@ export function runBusinessDay(state: BusinessState): BusinessState {
   const mainReport = mainNext.history[0];
   const branchReport = branchNext.history[0];
   let finalCash = branchNext.cash;
-  let finance: FinanceState = { ...mainNext.finance, autoRepay: autoRepayEnabled };
+  let finance: FinanceState = {
+    ...mainNext.finance,
+    autoRepay: autoRepayEnabled,
+    totalTaxPaid: Math.round((mainNext.finance.totalTaxPaid + (branchReport?.tax ?? 0)) * 100) / 100,
+  };
   let loanRepayment = 0;
   if (finance.loan && finance.loan.principal > 0 && autoRepayEnabled) {
     const available = Math.max(0, finalCash - FINANCE_POLICY.autoRepayReserve);
