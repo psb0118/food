@@ -1706,6 +1706,59 @@ describe("headquarters, logistics, and group purchasing", () => {
     expect(next.history[0].branchResults).toHaveLength(1);
   });
 
+  it("applies group purchase discounts to menu costs and daily reports", () => {
+    const base = createInitialState();
+    const hq: BusinessState = {
+      ...base,
+      headquarters: { established: true, logisticsLevel: 2 },
+    };
+    const discount = LOGISTICS_LEVELS[2].purchaseDiscount;
+    expect(getMenuCost(hq.menus[0], hq)).toBeCloseTo(getMenuCost(hq.menus[0]) * (1 - discount), 5);
+
+    const baseNext = runBusinessDay(base);
+    const hqNext = runBusinessDay(hq);
+    const baseReport = baseNext.history[0];
+    const hqReport = hqNext.history[0];
+    expect(hqReport.revenue).toBeCloseTo(baseReport.revenue, 5);
+    expect(hqReport.ingredientCost).toBeCloseTo(baseReport.ingredientCost * (1 - discount), 5);
+    expect(hqReport.menuSales.reduce((sum, sale) => sum + sale.ingredientCost, 0)).toBeCloseTo(
+      hqReport.ingredientCost,
+      5,
+    );
+    expect(hqReport.netProfit).toBeGreaterThan(baseReport.netProfit);
+
+    const expiredBase: BusinessState = {
+      ...base,
+      day: 4,
+      menus: [],
+      ingredientBatches: [
+        { id: "expired-rice", ingredientId: "rice", quantity: 10, purchasedOn: 1, expiresOn: 3 },
+      ],
+      ingredients: base.ingredients.map((item) =>
+        item.id === "rice" ? { ...item, quantity: 10 } : { ...item, quantity: 0 },
+      ),
+    };
+    const expiredHq: BusinessState = {
+      ...expiredBase,
+      headquarters: { established: true, logisticsLevel: 2 },
+    };
+    expect(runBusinessDay(expiredHq).history[0].expiredCost).toBeCloseTo(
+      runBusinessDay(expiredBase).history[0].expiredCost * (1 - discount),
+      5,
+    );
+  });
+
+  it("applies group purchase discounts to the second branch daily report", () => {
+    const withBranch = openSecondBranch(createInitialState(), "station").state;
+    const hq = upgradeLogistics(upgradeLogistics(establishHeadquarters(withBranch).state).state).state;
+    const discount = LOGISTICS_LEVELS[2].purchaseDiscount;
+    const baseBranch = runBusinessDay(withBranch).history[0].branchResults?.[0];
+    const hqBranch = runBusinessDay(hq).history[0].branchResults?.[0];
+    if (!baseBranch || !hqBranch) throw new Error("2호점 보고서가 없습니다.");
+    expect(hqBranch.revenue).toBeCloseTo(baseBranch.revenue, 5);
+    expect(hqBranch.ingredientCost).toBeCloseTo(baseBranch.ingredientCost * (1 - discount), 5);
+  });
+
   it("gives the second store updated logistics benefits immediately", () => {
     const withBranch = openSecondBranch(createInitialState(), "station").state;
     const hq = establishHeadquarters(withBranch).state;

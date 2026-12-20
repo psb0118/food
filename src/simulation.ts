@@ -1900,10 +1900,14 @@ function summarizeBatches(batches: readonly IngredientBatch[]): IngredientStock[
   }));
 }
 
-function getRecipeCost(menu: MenuItem): number {
+function getIngredientUnitCost(state: BusinessState, ingredientId: IngredientId): number {
+  return getIngredientDefinition(ingredientId).unitCost * (1 - getPurchaseDiscount(state));
+}
+
+function getRecipeCost(menu: MenuItem, discount = 0): number {
   return menu.recipe.reduce(
     (total, requirement) =>
-      total + getIngredientDefinition(requirement.ingredientId).unitCost * requirement.quantity,
+      total + getIngredientDefinition(requirement.ingredientId).unitCost * (1 - discount) * requirement.quantity,
     0,
   );
 }
@@ -3444,7 +3448,7 @@ export function getDailyChecklist(state: BusinessState): DailyCheckItem[] {
   const hasMenus = state.menus.length > 0;
   const unavailableMenus = state.menus.filter((menu) => !canPrepareMenu(state, menu));
   const lowMarginMenus = state.menus.filter(
-    (menu) => getEffectiveMenuPrice(state, menu) <= getMenuCost(menu),
+          (menu) => getEffectiveMenuPrice(state, menu) <= getMenuCost(menu, state),
   );
   return [
     {
@@ -3603,7 +3607,7 @@ export function buyIngredient(
     .reduce((sum, order) => sum + order.quantity, 0);
   const capacity = getIngredientCapacity(state, definition);
   const availableSpace = Math.max(0, capacity - current - reservedIncoming);
-  const unitCost = definition.unitCost * (1 - getPurchaseDiscount(state));
+  const unitCost = getIngredientUnitCost(state, ingredientId);
   const affordable = Math.max(0, Math.floor(state.cash / unitCost));
   const requestedQuantity = Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0;
   const purchased = Math.min(availableSpace, requestedQuantity, affordable);
@@ -3695,8 +3699,8 @@ export function placeSupplierOrder(
   };
 }
 
-export function getMenuCost(menu: MenuItem): number {
-  return getRecipeCost(menu);
+export function getMenuCost(menu: MenuItem, state?: BusinessState): number {
+  return getRecipeCost(menu, state ? getPurchaseDiscount(state) : 0);
 }
 
 export function canPrepareMenu(state: BusinessState, menu: MenuItem): boolean {
@@ -3935,7 +3939,7 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
   );
   const expiredIngredients = summarizeBatches(expiredBatches);
   const expiredCost = expiredBatches.reduce(
-    (total, batch) => total + batch.quantity * getIngredientDefinition(batch.ingredientId).unitCost,
+    (total, batch) => total + batch.quantity * getIngredientUnitCost(state, batch.ingredientId),
     0,
   );
   const expiredQuantity = expiredBatches.reduce((sum, batch) => sum + batch.quantity, 0);
@@ -4047,7 +4051,7 @@ function runSingleBusinessDay(state: BusinessState): BusinessState {
     for (const requirement of menu.recipe) {
       const used = quantity * requirement.quantity;
       consumeIngredient(freshBatches, requirement.ingredientId, used);
-      menuCost += used * getIngredientDefinition(requirement.ingredientId).unitCost;
+      menuCost += used * getIngredientUnitCost(workingState, requirement.ingredientId);
     }
     const saleRevenue = quantity * sale.unitPrice;
     const saleDiscount = Math.max(0, quantity * (menu.price - sale.unitPrice));

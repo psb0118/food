@@ -50,5 +50,7 @@ describe("app smoke", () => {
     expect(mainSource).toContain("const purchaseUnitCost = Math.round(definition.unitCost * (1 - purchaseDiscount) * 100) / 100;");
     expect(mainSource).toContain("const deliveryDays = Math.max(1, supplier.deliveryDays - deliverySpeedup);");
     expect(mainSource).toContain("공동 구매 -${Math.round(purchaseDiscount * 100)}%");
+    expect(mainSource).toContain("getMenuCost(menu, store)");
+    expect(mainSource).toContain("const discount = getPurchaseDiscount(store);");
   });
 });

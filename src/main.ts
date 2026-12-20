@@ -547,7 +547,7 @@ function renderMenus(store: BusinessState): string {
   const module = getIndustryModule(store.businessType);
   return store.menus.map((menu) => {
     const available = canPrepareMenu(store, menu);
-    const cost = getMenuCost(menu);
+    const cost = getMenuCost(menu, store);
     const name = escapeHtml(menu.name);
     const discounted = isMenuDiscounted(store, menu);
     const effectivePrice = getEffectiveMenuPrice(store, menu);
@@ -1907,14 +1907,19 @@ function readRecipeDraft(): RecipeRequirement[] {
 }
 
 function updateMenuCostPreview(): void {
+  const store = getViewedState();
   const recipe = readRecipeDraft();
+  const discount = getPurchaseDiscount(store);
   const cost = recipe.reduce(
     (total, part) =>
-      total + (INGREDIENTS.find((item) => item.id === part.ingredientId)?.unitCost ?? 0) * part.quantity,
+      total +
+      (INGREDIENTS.find((item) => item.id === part.ingredientId)?.unitCost ?? 0) *
+        (1 - discount) *
+        part.quantity,
     0,
   );
   const label = document.querySelector("#newMenuCost");
-  if (label) label.textContent = `예상 원가 ${money(cost)} · ${getIndustryModule(state.businessType).prepLabel} ${calculateCookMinutes(recipe)}분`;
+  if (label) label.textContent = `예상 원가 ${money(cost)} · ${getIndustryModule(store.businessType).prepLabel} ${calculateCookMinutes(recipe)}분`;
 }
 
 $("#reportList").addEventListener(
