@@ -781,6 +781,14 @@ function renderReport(report: DailyReport): string {
   }
   const managerActions = report.managerActions ?? [];
   const accounting = getAccountingSummary(report);
+  const branchResults = report.branchResults ?? [];
+  const hasBranch = branchResults.length > 0;
+  const branchSummary = branchResults
+    .map(
+      (branch) =>
+        `${escapeHtml(branch.branchName)} 손익 ${formatSignedMoney(branch.netProfit)} · 세금 ${money(branch.tax)}`,
+    )
+    .join(" · ");
   const operationFacts: ReportFact[] = [
     { label: "폐기", value: wasteLabel },
     {
@@ -800,10 +808,10 @@ function renderReport(report: DailyReport): string {
   if (managerActions.length) {
     expansionFacts.push({ label: "매니저 자동 운영", value: managerActions.map(escapeHtml).join(" · ") });
   }
-  for (const branch of report.branchResults ?? []) {
+  for (const branch of branchResults) {
     expansionFacts.push({
       label: `${escapeHtml(branch.branchName)} (${escapeHtml(branch.districtName)})`,
-      value: `손익 ${formatSignedMoney(branch.netProfit)} · 매출 ${money(branch.revenue)} · ${module.customerLabel} ${branch.customersServed}${module.customerUnit}`,
+      value: `손익 ${formatSignedMoney(branch.netProfit)} · 매출 ${money(branch.revenue)} · 세금 ${money(branch.tax)} · ${module.customerLabel} ${branch.customersServed}${module.customerUnit}`,
     });
   }
   const franchiseResults = report.franchiseResults ?? [];
@@ -875,23 +883,24 @@ function renderReport(report: DailyReport): string {
           <small class="report-sales">${sales}</small>
         </div>
         <div class="report-result">
-          <span class="report-result-label">순이익</span>
+          <span class="report-result-label">${hasBranch ? "본점 순이익" : "순이익"}</span>
           <strong class="${resultClass}">${sign}${money(report.netProfit)}</strong>
-          <small>${module.revenueLabel} ${money(report.revenue)}</small>
+          <small>${hasBranch ? "본점 " : ""}${module.revenueLabel} ${money(report.revenue)}</small>
         </div>
       </div>
+      ${hasBranch ? `<p class="report-basis-note">표시된 순이익·매출·세금은 본점 기준이에요. ${branchSummary}이에요.</p>` : ""}
       <dl class="report-metrics">
-        <div><dt>${module.customerLabel}</dt><dd>${report.customersServed}${module.customerUnit} / 예상 ${report.customersWanted}${module.customerUnit}</dd></div>
-        <div><dt>영업이익</dt><dd class="${toneClass(accounting.operatingProfit)}">${formatSignedMoney(accounting.operatingProfit)}</dd></div>
-        <div><dt>현금 순변화</dt><dd class="${toneClass(report.netCashFlow)}">${formatSignedMoney(report.netCashFlow)}</dd></div>
-        <div><dt>리뷰 평점</dt><dd>${report.reviewRating.toFixed(1)} / 5</dd></div>
+        <div><dt>${hasBranch ? `본점 ${module.customerLabel}` : module.customerLabel}</dt><dd>${report.customersServed}${module.customerUnit} / 예상 ${report.customersWanted}${module.customerUnit}</dd></div>
+        <div><dt>${hasBranch ? "본점 영업이익" : "영업이익"}</dt><dd class="${toneClass(accounting.operatingProfit)}">${formatSignedMoney(accounting.operatingProfit)}</dd></div>
+        <div><dt>${hasBranch ? "본점 현금 순변화" : "현금 순변화"}</dt><dd class="${toneClass(report.netCashFlow)}">${formatSignedMoney(report.netCashFlow)}</dd></div>
+        <div><dt>${hasBranch ? "본점 리뷰 평점" : "리뷰 평점"}</dt><dd>${report.reviewRating.toFixed(1)} / 5</dd></div>
       </dl>
       <details class="report-details" data-report-details="${report.day}"${reportOpen ? " open" : ""}>
         <summary><span>상세 보기</span><small>${detailLabels}</small></summary>
         <div class="report-detail-body">
           <div class="report-detail-grid">
-            <section class="report-detail-section"><h3>손익</h3>${renderFinanceTable(accountingRows, "항목", "금액")}</section>
-            <section class="report-detail-section"><h3>현금 흐름</h3>${renderFinanceTable(cashRows, "항목", "금액")}</section>
+            <section class="report-detail-section"><h3>${hasBranch ? "본점 손익" : "손익"}</h3>${renderFinanceTable(accountingRows, "항목", "금액")}</section>
+            <section class="report-detail-section"><h3>${hasBranch ? "본점 현금 흐름" : "현금 흐름"}</h3>${renderFinanceTable(cashRows, "항목", "금액")}</section>
           </div>
           <section class="report-detail-section"><h3>운영</h3>${renderReportFacts(operationFacts)}</section>
           <section class="report-detail-section"><h3>거래 · 확장</h3>${renderReportFacts(expansionFacts)}</section>

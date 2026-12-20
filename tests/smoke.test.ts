@@ -18,4 +18,13 @@ describe("app smoke", () => {
     expect(mainSource).toContain("#openBusiness");
     expect(mainSource).toContain("#newGame");
   });
+
+  it("labels main-store report figures and shows branch tax on branch days", () => {
+    expect(mainSource).toContain('hasBranch ? "본점 순이익" : "순이익"');
+    expect(mainSource).toContain('hasBranch ? "본점 영업이익" : "영업이익"');
+    expect(mainSource).toContain('hasBranch ? "본점 손익" : "손익"');
+    expect(mainSource).toContain('hasBranch ? "본점 현금 흐름" : "현금 흐름"');
+    expect(mainSource).toContain('class="report-basis-note"');
+    expect(mainSource).toContain("세금 ${money(branch.tax)}");
+  });
 });

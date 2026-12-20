@@ -1174,6 +1174,17 @@ input[type="checkbox"]:disabled {
   color: var(--muted);
 }
 
+.report-basis-note {
+  margin: 0;
+  padding: 7px 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
 .report-result {
   text-align: right;
   flex: none;
