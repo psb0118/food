@@ -3169,6 +3169,12 @@ export function previewChainLogistics(state: BusinessState): ChainLogisticsPrevi
   const stores = getAllStores(state);
   const usageByStore = stores.map((store) => getExpectedDailyUsage(store));
   const warehouseQty = new Map(getHqWarehouse(state).map((item) => [item.id, item.quantity]));
+  const dueWarehouseOrders = (state.warehouseSupplierOrders ?? []).filter(
+    (order) => order.status === "pending" && order.arrivesOn <= state.day,
+  );
+  for (const order of dueWarehouseOrders) {
+    warehouseQty.set(order.ingredientId, (warehouseQty.get(order.ingredientId) ?? 0) + order.quantity);
+  }
   const storeStock = stores.map(
     (store) => new Map(INGREDIENTS.map((definition) => [definition.id, getStock(store, definition.id)])),
   );
@@ -3187,7 +3193,12 @@ export function previewChainLogistics(state: BusinessState): ChainLogisticsPrevi
     INGREDIENTS.map((definition) => [
       definition.id,
       (state.warehouseSupplierOrders ?? [])
-        .filter((order) => order.ingredientId === definition.id && order.status === "pending")
+        .filter(
+          (order) =>
+            order.ingredientId === definition.id &&
+            order.status === "pending" &&
+            order.arrivesOn > state.day,
+        )
         .reduce((sum, order) => sum + order.quantity, 0),
     ]),
   );

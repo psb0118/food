@@ -1986,6 +1986,49 @@ describe("chain logistics automation", () => {
     expect(warehouseBefore - warehouseAfter).toBe(preview.totalTransferred);
   });
 
+  it("includes due warehouse orders in the preview before automatic transfers", () => {
+    const base = createEmptyChainState();
+    const planned = previewChainLogistics(base);
+    const firstOrder = planned.orders[0];
+    expect(firstOrder).toBeDefined();
+    const dueOrder = {
+      id: `warehouse-order-due-${firstOrder!.ingredientId}`,
+      supplierId: firstOrder!.supplierId,
+      ingredientId: firstOrder!.ingredientId,
+      quantity: firstOrder!.quantity,
+      unitPrice: firstOrder!.unitPrice,
+      totalCost: firstOrder!.cost,
+      orderedOn: base.day - 1,
+      baseArrivesOn: base.day,
+      delayDays: 0,
+      arrivesOn: base.day,
+      status: "pending" as const,
+    };
+    const futureOrder = {
+      ...dueOrder,
+      id: "warehouse-order-future",
+      orderedOn: base.day,
+      baseArrivesOn: base.day + 2,
+      arrivesOn: base.day + 2,
+    };
+    const dueState: BusinessState = { ...base, warehouseSupplierOrders: [dueOrder, futureOrder] };
+    const preview = previewChainLogistics(dueState);
+    const dueTransfer = preview.transfers.find((item) => item.ingredientId === firstOrder!.ingredientId);
+    expect(dueTransfer).toBeDefined();
+    expect(preview.transfers.reduce((sum, item) => sum + item.quantity, 0)).toBeGreaterThan(0);
+
+    const ran = runBusinessDay(dueState);
+    const report = ran.history[0];
+    expect(report?.chainLogistics?.transfers).toEqual(preview.transfers);
+    expect(report?.chainLogistics?.totalTransferred).toBe(preview.totalTransferred);
+    expect(report?.chainLogistics?.received).toContainEqual({
+      ingredientId: dueOrder.ingredientId,
+      quantity: dueOrder.quantity,
+    });
+    const futureOnlyPreview = previewChainLogistics({ ...base, warehouseSupplierOrders: [futureOrder] });
+    expect(futureOnlyPreview.transfers).toHaveLength(0);
+  });
+
   it("receives warehouse orders on their arrival day and records the receipt", () => {
     const base = createEmptyChainState();
     const placed = runBusinessDay(base);
