@@ -3200,6 +3200,9 @@ export function getRecoveryAdvice(state: BusinessState): RecoveryTip[] {
   const health = getFinancialHealth(state);
   const risk = health.level === "critical" || health.level === "warning" || health.level === "caution";
   const latest = state.history[0];
+  const branchResults = latest?.branchResults ?? [];
+  const mainLoss = latest ? latest.netProfit < 0 : false;
+  const branchLoss = branchResults.some((branch) => branch.netProfit < 0);
   const tips: RecoveryTip[] = [];
   if (risk) {
     if (!state.finance.loan) {
@@ -3283,11 +3286,27 @@ export function getRecoveryAdvice(state: BusinessState): RecoveryTip[] {
       });
     }
   }
-  if (latest && latest.netProfit < 0) {
+  if (latest && (mainLoss || branchLoss)) {
+    const branchLabel = branchResults
+      .map(
+        (branch) =>
+          `${branch.branchName} 손익 ${branch.netProfit >= 0 ? "+" : ""}${formatWon(branch.netProfit)}`,
+      )
+      .join(" · ");
+    const title =
+      branchResults.length > 0 && branchLoss && !mainLoss
+        ? "2호점 적자 원인 점검"
+        : branchResults.length > 0 && mainLoss && !branchLoss
+          ? "본점 적자 원인 점검"
+          : "적자 원인 점검";
+    const detail =
+      branchResults.length > 0
+        ? `제 ${latest.day}일 본점 영업은 매출 ${formatWon(latest.revenue)}, 본점 순이익 ${formatWon(latest.netProfit)}이고 ${branchLabel}이에요. 적자 매장의 재료비·인건비·임대료 중 큰 항목을 줄이거나 가격을 조정하세요.`
+        : `제 ${latest.day}일 영업은 매출 ${formatWon(latest.revenue)}, 순이익 ${formatWon(latest.netProfit)}이니, 재료비·인건비·임대료 중 큰 항목을 줄이거나 가격을 조정하세요.`;
     tips.push({
       id: "loss",
-      title: "적자 원인 점검",
-      detail: `제 ${latest.day}일 영업은 매출 ${formatWon(latest.revenue)}, 순이익 ${formatWon(latest.netProfit)}이니, 재료비·인건비·임대료 중 큰 항목을 줄이거나 가격을 조정하세요.`,
+      title,
+      detail,
       targetId: "reportList",
       actionLabel: "보고서 보기",
     });
@@ -3335,9 +3354,9 @@ const BUSINESS_GOALS: readonly GoalDefinition[] = [
     id: "revenue-early",
     getTitle: (state) => `초반 매출 ${formatWon(earlyRevenueTarget(state))}`,
     getDescription: () =>
-      `시작 자금의 ${Math.round(GOAL_POLICY.earlyRevenueStartingCashShare * 100)}%만큼 매출을 올려 초반 운영을 안정시켜 보세요.`,
+      `전체 매장 매출을 합쳐 시작 자금의 ${Math.round(GOAL_POLICY.earlyRevenueStartingCashShare * 100)}%만큼 매출을 올려 초반 운영을 안정시켜 보세요.`,
     getTarget: (state) => earlyRevenueTarget(state),
-    getCurrent: (state) => state.totalRevenue,
+    getCurrent: (state) => state.totalRevenue + (state.secondBranch?.totalRevenue ?? 0),
     formatValue: (current, target) => `${formatWon(Math.min(current, target))} / ${formatWon(target)}`,
   },
   {

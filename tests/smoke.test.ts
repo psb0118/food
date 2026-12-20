@@ -30,5 +30,18 @@ describe("app smoke", () => {
     expect(mainSource).toContain("전체 매장 최근 영업 기준");
     expect(mainSource).toContain('class="report-basis-note"');
     expect(mainSource).toContain("세금 ${money(branch.tax)}");
+    expect(mainSource).toContain("본점 ${rawSales}");
+    expect(mainSource).toContain('hasBranch ? "본점 운영" : "운영"');
+    expect(mainSource).toContain('hasBranch ? "본점 리뷰" : "리뷰"');
+    expect(mainSource).toContain('hasBranch ? "본점 누적 리뷰" : "누적 리뷰"');
+    expect(mainSource).toContain("마지막 하루 본점 순이익");
+    expect(mainSource).toContain('plRow("폐기 손실", money(latest.expiredCost))');
+  });
+
+  it("uses the selected store for brand stats and grade", () => {
+    expect(mainSource).toContain("`${Math.round(view.reputation)} / 100`");
+    expect(mainSource).toContain("`${view.brandReviewCount}개`");
+    expect(mainSource).toContain("getBrandAverageRating(view)");
+    expect(mainSource).toContain("renderGrades(view)");
   });
 });

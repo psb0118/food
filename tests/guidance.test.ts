@@ -123,6 +123,48 @@ describe("cash shortage and closure risk", () => {
     expect(tips.find((tip) => tip.id === "loan")?.targetId).toBe("financePanel");
   });
 
+  it("labels loss advice by store when the second branch is open", () => {
+    const opened = openSecondBranch(createInitialState("restaurant"), "university");
+    expect(opened.opened).toBe(true);
+    const afterBranch = runBusinessDay(opened.state);
+    const latest = afterBranch.history[0];
+    if (!latest) throw new Error("보고서가 없습니다.");
+    const branch = latest.branchResults?.[0];
+    if (!branch) throw new Error("2호점 보고서가 없습니다.");
+
+    const mainLossState: BusinessState = {
+      ...afterBranch,
+      history: [
+        {
+          ...latest,
+          revenue: 0,
+          netProfit: -0.5,
+          branchResults: [{ ...branch, netProfit: 0.2 }],
+        },
+      ],
+    };
+    const mainLossTip = getRecoveryAdvice(mainLossState).find((tip) => tip.id === "loss");
+    expect(mainLossTip?.title).toBe("본점 적자 원인 점검");
+    expect(mainLossTip?.detail).toContain("제 1일 본점 영업은 매출 0원, 본점 순이익 -500원");
+    expect(mainLossTip?.detail).toContain(`${branch.branchName} 손익 +200원`);
+
+    const branchLossState: BusinessState = {
+      ...mainLossState,
+      history: [
+        {
+          ...latest,
+          revenue: 1,
+          netProfit: 0.3,
+          branchResults: [{ ...branch, netProfit: -0.2 }],
+        },
+      ],
+    };
+    const branchLossTip = getRecoveryAdvice(branchLossState).find((tip) => tip.id === "loss");
+    expect(branchLossTip?.title).toBe("2호점 적자 원인 점검");
+    expect(branchLossTip?.detail).toContain("본점 영업은 매출 1,000원, 본점 순이익 300원");
+    expect(branchLossTip?.detail).toContain(`${branch.branchName} 손익 -200원`);
+  });
+
   it("returns prevention guidance after closure", () => {
     const closed: BusinessState = {
       ...createInitialState("restaurant"),
@@ -155,6 +197,28 @@ describe("stage goals", () => {
     expect(nextGoals[0]?.percent).toBe(100);
     expect(nextGoals[1]?.completed).toBe(false);
     expect(nextGoals[1]?.percent).toBeGreaterThan(0);
+  });
+
+  it("counts both stores toward the early revenue goal", () => {
+    const base = createInitialState("restaurant");
+    const partial: BusinessState = {
+      ...base,
+      totalRevenue: 100,
+      secondBranch: { ...base, totalRevenue: 800 },
+    };
+    const partialGoal = getGoalProgress(partial).find((goal) => goal.id === "revenue-early");
+    expect(partialGoal?.current).toBe(900);
+    expect(partialGoal?.completed).toBe(false);
+    expect(partialGoal?.description).toContain("전체 매장 매출");
+
+    const complete: BusinessState = {
+      ...base,
+      totalRevenue: 1_000,
+      secondBranch: { ...base, totalRevenue: 800 },
+    };
+    const completeGoal = getGoalProgress(complete).find((goal) => goal.id === "revenue-early");
+    expect(completeGoal?.completed).toBe(true);
+    expect(completeGoal?.percent).toBe(100);
   });
 
   it("keeps starting cash runway fair across industries", () => {

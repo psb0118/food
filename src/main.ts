@@ -764,7 +764,7 @@ function renderReport(report: DailyReport): string {
   const module = getIndustryModule(state.businessType);
   const sign = report.netProfit >= 0 ? "+" : "";
   const resultClass = toneClass(report.netProfit);
-  const sales = report.menuSales.filter((sale) => sale.sold > 0)
+  const rawSales = report.menuSales.filter((sale) => sale.sold > 0)
     .map((sale) => `${escapeHtml(sale.menuName)} ${sale.sold}개`).join(" · ") || "판매 없음";
   const expiredCount = report.expiredIngredients.reduce((sum, item) => sum + item.quantity, 0);
   const expiredUnit = report.expiredIngredients[0]
@@ -785,6 +785,7 @@ function renderReport(report: DailyReport): string {
   const accounting = getAccountingSummary(report);
   const branchResults = report.branchResults ?? [];
   const hasBranch = branchResults.length > 0;
+  const sales = hasBranch ? `본점 ${rawSales}` : rawSales;
   const branchSummary = branchResults
     .map(
       (branch) =>
@@ -802,8 +803,8 @@ function renderReport(report: DailyReport): string {
     { label: "예상 대기", value: `${report.waitMinutes}분` },
     { label: "리뷰 평점", value: `${report.reviewRating.toFixed(1)} / 5` },
     { label: "매장 등급", value: escapeHtml(report.storeGrade) },
-    { label: "누적 리뷰", value: `${report.brandReviewCount}개` },
-    { label: "브랜드 평점", value: `${report.brandAverageRating.toFixed(1)} / 5` },
+    { label: hasBranch ? "본점 누적 리뷰" : "누적 리뷰", value: `${report.brandReviewCount}개` },
+    { label: hasBranch ? "본점 브랜드 평점" : "브랜드 평점", value: `${report.brandAverageRating.toFixed(1)} / 5` },
     ...responseFacts,
   ];
   const expansionFacts: ReportFact[] = [];
@@ -875,7 +876,9 @@ function renderReport(report: DailyReport): string {
     .join("");
   const accountingRows = buildAccountingRows(accounting, module);
   const cashRows = buildCashFlowRows(report);
-  const detailLabels = ["손익", "현금 흐름", "운영", "거래", ...(reviewLines ? ["리뷰"] : [])].join(" · ");
+  const detailLabels = hasBranch
+    ? ["본점 손익", "전체 현금 흐름", "본점 운영", "거래", ...(reviewLines ? ["본점 리뷰"] : [])].join(" · ")
+    : ["손익", "현금 흐름", "운영", "거래", ...(reviewLines ? ["리뷰"] : [])].join(" · ");
   const reportOpen = openReportDays.has(report.day);
   return `
     <article class="report-row" data-report-day="${report.day}">
@@ -904,9 +907,9 @@ function renderReport(report: DailyReport): string {
             <section class="report-detail-section"><h3>${hasBranch ? "본점 손익" : "손익"}</h3>${renderFinanceTable(accountingRows, "항목", "금액")}</section>
             <section class="report-detail-section"><h3>${hasBranch ? "전체 현금 흐름" : "현금 흐름"}</h3>${renderFinanceTable(cashRows, "항목", "금액")}</section>
           </div>
-          <section class="report-detail-section"><h3>운영</h3>${renderReportFacts(operationFacts)}</section>
+          <section class="report-detail-section"><h3>${hasBranch ? "본점 운영" : "운영"}</h3>${renderReportFacts(operationFacts)}</section>
           <section class="report-detail-section"><h3>거래 · 확장</h3>${renderReportFacts(expansionFacts)}</section>
-          ${reviewLines ? `<section class="report-detail-section"><h3>리뷰 ${report.reviews.length}개</h3><div class="report-reviews">${reviewLines}</div></section>` : ""}
+          ${reviewLines ? `<section class="report-detail-section"><h3>${hasBranch ? "본점 리뷰" : "리뷰"} ${report.reviews.length}개</h3><div class="report-reviews">${reviewLines}</div></section>` : ""}
         </div>
       </details>
     </article>
@@ -1181,6 +1184,7 @@ function renderBranchPanel(): string {
     ? [
         plRow("매출", money(latest.revenue)),
         plRow("재료비", money(latest.ingredientCost)),
+        plRow("폐기 손실", money(latest.expiredCost)),
         plRow("인건비", money(latest.wages)),
         plRow("임대료", money(latest.rent)),
         plRow("공과금", money(latest.utilities)),
@@ -1219,10 +1223,10 @@ function renderManager(store: BusinessState): string {
   `;
 }
 
-function renderGrades(): string {
-  const current = getStoreGrade(state);
-  const gradeNames = getIndustryModule(state.businessType).gradeNames;
-  const module = getIndustryModule(state.businessType);
+function renderGrades(store: BusinessState): string {
+  const current = getStoreGrade(store);
+  const gradeNames = getIndustryModule(store.businessType).gradeNames;
+  const module = getIndustryModule(store.businessType);
   return STORE_GRADES.map((grade) => {
     const active = grade.level === current.level;
     return `
@@ -1530,7 +1534,7 @@ function renderClosure(health: FinancialHealth, tips: RecoveryTip[]): void {
     <div><small>최종 현금</small><strong>${money(state.cash)}</strong></div>
     <div><small>본점 누적 매출</small><strong>${money(state.totalRevenue)}</strong></div>
     <div><small>본점 누적 순이익</small><strong>${formatSignedMoney(state.totalNetProfit)}</strong></div>
-    <div><small>마지막 하루 순이익</small><strong>${latest ? formatSignedMoney(latest.netProfit) : "-"}</strong></div>
+    <div><small>마지막 하루 본점 순이익</small><strong>${latest ? formatSignedMoney(latest.netProfit) : "-"}</strong></div>
     <div><small>하루 고정비</small><strong>${money(health.dailyFixedCost)}</strong></div>
   `;
   $("#closureRecoveryList").innerHTML = renderRecoveryList(tips);
@@ -1570,22 +1574,22 @@ function render(options: { save?: boolean } = {}): void {
   $("#demandLabel").textContent = module.demandLabel;
   $<HTMLInputElement>("#newMenuName").placeholder = `새 ${module.productUnitLabel} 이름`;
   $("#cashValue").textContent = money(state.cash);
-  $("#reputationValue").textContent = `${Math.round(state.reputation)} / 100`;
-  const grade = getStoreGrade(state);
-  const nextGrade = getNextStoreGrade(state);
+  $("#reputationValue").textContent = `${Math.round(view.reputation)} / 100`;
+  const grade = getStoreGrade(view);
+  const nextGrade = getNextStoreGrade(view);
   $("#storeGradeBadge").textContent = `${grade.level}등급 · ${grade.name}`;
-  $("#brandReputation").textContent = `${Math.round(state.reputation)} / 100`;
-  $("#brandReviewCount").textContent = `${state.brandReviewCount}개`;
+  $("#brandReputation").textContent = `${Math.round(view.reputation)} / 100`;
+  $("#brandReviewCount").textContent = `${view.brandReviewCount}개`;
   $("#brandAverageRating").textContent =
-    state.brandReviewCount > 0 ? `${getBrandAverageRating(state).toFixed(1)} / 5` : "아직 없음";
+    view.brandReviewCount > 0 ? `${getBrandAverageRating(view).toFixed(1)} / 5` : "아직 없음";
   $("#gradeNextText").textContent = nextGrade
-    ? `${nextGrade.name}까지 평판 ${Math.max(0, nextGrade.minReputation - state.reputation).toFixed(1)} 남음 · 혜택 ${module.customerLabel} +${Math.round(nextGrade.demandBonus * 100)}%, 평점 +${nextGrade.reviewBonus.toFixed(1)}`
+    ? `${nextGrade.name}까지 평판 ${Math.max(0, nextGrade.minReputation - view.reputation).toFixed(1)} 남음 · 혜택 ${module.customerLabel} +${Math.round(nextGrade.demandBonus * 100)}%, 평점 +${nextGrade.reviewBonus.toFixed(1)}`
     : "최고 등급이에요. 평판을 유지해 보세요.";
   const rangeStart = grade.minReputation;
   const rangeEnd = nextGrade ? nextGrade.minReputation : 100;
-  const progress = rangeEnd > rangeStart ? ((state.reputation - rangeStart) / (rangeEnd - rangeStart)) * 100 : 100;
+  const progress = rangeEnd > rangeStart ? ((view.reputation - rangeStart) / (rangeEnd - rangeStart)) * 100 : 100;
   $("#gradeProgressBar").style.width = `${Math.max(0, Math.min(100, progress))}%`;
-  $("#gradeList").innerHTML = renderGrades();
+  $("#gradeList").innerHTML = renderGrades(view);
   $("#branchBadge").textContent = state.secondBranch
     ? `${getDistrict(state.secondBranch).name} · 영업 중`
     : "미개설";
