@@ -380,6 +380,27 @@ describe("menu development and auto ordering", () => {
     expect(duplicate.menu!.popularity).toBeGreaterThanOrEqual(0.6);
   });
 
+  it("uses the selected industry terms for a developed menu description", () => {
+    const cafe = createInitialState("cafe");
+    const developedCafe = developMenu(cafe, {
+      name: "새 음료",
+      price: 9,
+      recipe: [
+        { ingredientId: "rice", quantity: 1 },
+        { ingredientId: "pork", quantity: 1 },
+      ],
+    });
+    expect(developedCafe.menu?.description).toBe("개발 품목 · 원두·우유");
+
+    const hotel = createInitialState("hotel");
+    const developedHotel = developMenu(hotel, {
+      name: "새 객실 상품",
+      price: 24,
+      recipe: [{ ingredientId: "tofu", quantity: 1 }],
+    });
+    expect(developedHotel.menu?.description).toBe("개발 객실 상품 · 웰컴 어메니티");
+  });
+
   it("rejects invalid, duplicate, or unaffordable menu development", () => {
     const state = createInitialState();
     const validRecipe = [{ ingredientId: "rice" as const, quantity: 1 }];
@@ -1458,6 +1479,28 @@ describe("second store and branch profit and loss", () => {
     expect(later?.ingredientBatches.every((batch) => batch.expiresOn >= 5)).toBe(true);
   });
 
+  it("starts the second store with the parent's current market and supply conditions", () => {
+    const base = createInitialState("restaurant");
+    const prepared: BusinessState = {
+      ...base,
+      day: 7,
+      cash: 10_000,
+      economyIndex: 0.94,
+      headquarters: { established: true, logisticsLevel: 2 },
+      suppliers: base.suppliers.map((supplier, index) =>
+        index === 0
+          ? { ...supplier, unitPrice: 1.44, priceMultiplier: 1.2, reliability: 95 }
+          : supplier,
+      ),
+    };
+    const branch = openSecondBranch(prepared, "university").state.secondBranch;
+    expect(branch?.economyIndex).toBe(prepared.economyIndex);
+    expect(branch?.headquarters).toEqual(prepared.headquarters);
+    expect(branch?.suppliers).toEqual(prepared.suppliers);
+    expect(branch?.suppliers).not.toBe(prepared.suppliers);
+    expect(branch?.suppliers[0]).not.toBe(prepared.suppliers[0]);
+  });
+
   it("runs both stores each day and records per-branch profit and loss", () => {
     const initial = createInitialState();
     const opened = openSecondBranch(initial, "station").state;
@@ -1871,6 +1914,89 @@ describe("loans, interest, tax, and cash flow management", () => {
     const manual = runBusinessDay({ ...loaned, menus: [] });
     expect(manual.history[0].loanRepayment).toBe(0);
     expect(manual.finance.loan?.principal).toBe(2000);
+  });
+
+  it("auto repays loans from the combined cash of both stores", () => {
+    const initial = createInitialState();
+    const opened = openSecondBranch({ ...initial, cash: 20_000 }, "station").state;
+    const loaned = takeLoan(opened, 2000).state;
+    const auto = setAutoRepay(loaned, true).state;
+    const branch = auto.secondBranch!;
+
+    const profitScenario: BusinessState = {
+      ...auto,
+      cash: 1000,
+      menus: [],
+      secondBranch: {
+        ...branch,
+        autoOrderRules: branch.autoOrderRules.map((rule) => ({ ...rule, enabled: false })),
+      },
+    };
+    const profitBaseline = runBusinessDay({
+      ...profitScenario,
+      finance: { ...profitScenario.finance, autoRepay: false },
+    });
+    const profitRepayment = Math.min(
+      2000,
+      Math.round(Math.max(0, profitBaseline.cash - FINANCE_POLICY.autoRepayReserve) * 100) / 100,
+    );
+    const profitNext = runBusinessDay(profitScenario);
+    const profitReport = profitNext.history[0];
+    expect(profitRepayment).toBeGreaterThan(0);
+    expect(profitReport.loanRepayment).toBeCloseTo(profitRepayment, 5);
+    expect(profitNext.cash).toBeCloseTo(profitBaseline.cash - profitRepayment, 5);
+    expect(profitReport.cashAfter).toBeCloseTo(profitNext.cash, 5);
+    expect(profitNext.secondBranch?.history[0]?.cashAfter).toBeCloseTo(profitNext.cash, 5);
+    expect(profitNext.finance.autoRepay).toBe(true);
+    expect(profitNext.finance.loan?.principal ?? 0).toBeCloseTo(2000 - profitRepayment, 5);
+    expect(profitReport.netCashFlow).toBeCloseTo(profitReport.operatingCashFlow - profitRepayment, 5);
+    const mainOnlyCash = profitScenario.cash + profitReport.operatingCashFlow;
+    const mainOnlyRepayment = Math.min(
+      2000,
+      Math.round(Math.max(0, mainOnlyCash - FINANCE_POLICY.autoRepayReserve) * 100) / 100,
+    );
+    expect(profitRepayment).toBeGreaterThan(mainOnlyRepayment);
+
+    const lossOpened = openSecondBranch({ ...initial, cash: 20_000 }, "downtown").state;
+    const lossLoaned = takeLoan(lossOpened, 3000).state;
+    const lossAuto = setAutoRepay(lossLoaned, true).state;
+    const lossBranch = lossAuto.secondBranch!;
+    const lossScenario: BusinessState = {
+      ...lossAuto,
+      cash: 3000,
+      secondBranch: {
+        ...lossBranch,
+        autoOrderRules: lossBranch.autoOrderRules.map((rule) => ({ ...rule, enabled: false })),
+        employees: lossBranch.employees.map((employee) => ({ ...employee, dailyWage: 200 })),
+        manager: { name: "테스트 매니저", dailyWage: 200, hiredOn: 1 },
+        menus: [],
+        ingredientBatches: [],
+        ingredients: lossBranch.ingredients.map((item) => ({ ...item, quantity: 0 })),
+      },
+    };
+    const lossBaseline = runBusinessDay({
+      ...lossScenario,
+      finance: { ...lossScenario.finance, autoRepay: false },
+    });
+    const lossRepayment = Math.min(
+      3000,
+      Math.round(Math.max(0, lossBaseline.cash - FINANCE_POLICY.autoRepayReserve) * 100) / 100,
+    );
+    const lossNext = runBusinessDay(lossScenario);
+    const lossReport = lossNext.history[0];
+    const branchCashFlow = lossNext.secondBranch?.history[0]?.operatingCashFlow ?? 0;
+    const oldMainOnlyCash = lossScenario.cash + lossReport.operatingCashFlow;
+    const oldRepayment = Math.min(
+      3000,
+      Math.round(Math.max(0, oldMainOnlyCash - FINANCE_POLICY.autoRepayReserve) * 100) / 100,
+    );
+    const oldFinalCash = Math.round((oldMainOnlyCash - oldRepayment + branchCashFlow) * 100) / 100;
+    expect(lossRepayment).toBeLessThan(3000);
+    expect(lossNext.cash).toBeCloseTo(lossBaseline.cash - lossRepayment, 5);
+    expect(lossNext.cash).toBeCloseTo(FINANCE_POLICY.autoRepayReserve, 5);
+    expect(lossNext.cash).toBeGreaterThan(oldFinalCash);
+    expect(lossReport.loanRepayment).toBeCloseTo(lossRepayment, 5);
+    expect(lossNext.finance.loan?.principal ?? 0).toBeCloseTo(3000 - lossRepayment, 5);
   });
 });
 

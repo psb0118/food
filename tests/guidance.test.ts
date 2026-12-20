@@ -272,6 +272,29 @@ describe("first-play guidance", () => {
     expect(badPrice[0]?.done).toBe(true);
     expect(badPrice[1]?.done).toBe(false);
     expect(badPrice[1]?.detail).toContain("1개");
+
+    const discountedMenu = {
+      ...baseMenu,
+      id: "custom-1-4",
+      name: "할인 점검 메뉴",
+      price: 8,
+      recipe: [
+        { ingredientId: "rice" as const, quantity: 2 },
+        { ingredientId: "pork" as const, quantity: 2 },
+      ],
+    };
+    let expiring: BusinessState = { ...initial, menus: [discountedMenu] };
+    expiring = setExpiryResponse(expiring, { discountExpiring: true });
+    expiring = {
+      ...expiring,
+      ingredientBatches: expiring.ingredientBatches.map((batch) =>
+        batch.ingredientId === "pork" ? { ...batch, expiresOn: 1 } : batch,
+      ),
+    };
+    const discounted = getDailyChecklist(expiring);
+    expect(discounted[0]?.done).toBe(true);
+    expect(discounted[1]?.done).toBe(false);
+    expect(discounted[1]?.detail).toContain("1개");
   });
 
   it("locks expansion panels until their prerequisite goals or buildings exist", () => {

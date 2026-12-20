@@ -2153,11 +2153,13 @@ export function developMenu(
     sequence += 1;
     id = `custom-${state.day}-${sequence}`;
   }
+  const menuModule = getIndustryModule(state.businessType);
   const menu: MenuItem = {
     id,
     name,
     description:
-      "개발 메뉴 · " + recipe.map((part) => getIngredientDefinition(part.ingredientId).name).join("·"),
+      `개발 ${menuModule.productUnitLabel} · ` +
+      recipe.map((part) => getModuleIngredientName(state.businessType, part.ingredientId)).join("·"),
     price: clamp(draft.price, ECONOMY.minimumPrice, ECONOMY.maximumPrice),
     popularity,
     cookMinutes: calculateCookMinutes(recipe),
@@ -3414,7 +3416,9 @@ export interface DailyCheckItem {
 export function getDailyChecklist(state: BusinessState): DailyCheckItem[] {
   const hasMenus = state.menus.length > 0;
   const unavailableMenus = state.menus.filter((menu) => !canPrepareMenu(state, menu));
-  const lowMarginMenus = state.menus.filter((menu) => menu.price <= getMenuCost(menu));
+  const lowMarginMenus = state.menus.filter(
+    (menu) => getEffectiveMenuPrice(state, menu) <= getMenuCost(menu),
+  );
   return [
     {
       id: "stock",
@@ -3520,7 +3524,10 @@ function createSecondBranchState(state: BusinessState, district: DistrictDefinit
     ...base,
     businessName: SECOND_STORE_POLICY.name,
     businessType: state.businessType,
+    headquarters: { ...state.headquarters },
     macro: { ...state.macro },
+    economyIndex: state.economyIndex,
+    suppliers: state.suppliers.map((supplier) => ({ ...supplier })),
     day: startDay,
     cash: 0,
     districtId: district.id,
@@ -4401,7 +4408,12 @@ export function runBusinessDay(state: BusinessState): BusinessState {
     return { ...runSingleBusinessDay(state), yesterdaySettings: mainYesterday };
   }
   const branchYesterday = captureStoreSettings(state.secondBranch);
-  const mainNext = runSingleBusinessDay({ ...state, secondBranch: null });
+  const autoRepayEnabled = state.finance.autoRepay;
+  const mainNext = runSingleBusinessDay({
+    ...state,
+    secondBranch: null,
+    finance: { ...state.finance, autoRepay: false },
+  });
   const branchInput: BusinessState = {
     ...state.secondBranch,
     cash: mainNext.cash,
@@ -4412,21 +4424,42 @@ export function runBusinessDay(state: BusinessState): BusinessState {
   const branchNext = runSingleBusinessDay(branchInput);
   const mainReport = mainNext.history[0];
   const branchReport = branchNext.history[0];
-  const finalCash = branchNext.cash;
+  let finalCash = branchNext.cash;
+  let finance: FinanceState = { ...mainNext.finance, autoRepay: autoRepayEnabled };
+  let loanRepayment = 0;
+  if (finance.loan && finance.loan.principal > 0 && autoRepayEnabled) {
+    const available = Math.max(0, finalCash - FINANCE_POLICY.autoRepayReserve);
+    const repayment = Math.min(finance.loan.principal, Math.round(available * 100) / 100);
+    if (repayment > 0) {
+      loanRepayment = repayment;
+      finalCash = Math.round((finalCash - repayment) * 100) / 100;
+      const remaining = Math.round((finance.loan.principal - repayment) * 100) / 100;
+      finance = {
+        ...finance,
+        loan: remaining > 0.005 ? { ...finance.loan, principal: remaining } : null,
+        totalRepaid: Math.round((finance.totalRepaid + repayment) * 100) / 100,
+      };
+    }
+  }
   const cashShortageDays = finalCash < 0 ? state.cashShortageDays + 1 : 0;
   const closedOn =
     finalCash < 0 && cashShortageDays >= BANKRUPTCY_POLICY.maxNegativeCashDays ? state.day : null;
+  const storedBranchHistory = branchNext.history.map((report, index) =>
+    index === 0 ? { ...report, cashAfter: finalCash } : report,
+  );
   const storedBranch: BusinessState = {
     ...branchNext,
     cash: 0,
     cashShortageDays: 0,
     closedOn: null,
     yesterdaySettings: branchYesterday,
+    history: storedBranchHistory,
   };
   if (!mainReport || !branchReport) {
     return {
       ...mainNext,
       cash: finalCash,
+      finance,
       cashShortageDays,
       closedOn,
       yesterdaySettings: mainYesterday,
@@ -4449,12 +4482,15 @@ export function runBusinessDay(state: BusinessState): BusinessState {
   };
   const combinedReport: DailyReport = {
     ...mainReport,
-    cashAfter: branchNext.cash,
+    cashAfter: finalCash,
+    loanRepayment,
+    netCashFlow: mainReport.operatingCashFlow - loanRepayment,
     branchResults: [branchResult],
   };
   return {
     ...mainNext,
     cash: finalCash,
+    finance,
     cashShortageDays,
     closedOn,
     yesterdaySettings: mainYesterday,
