@@ -1697,10 +1697,37 @@ describe("headquarters, logistics, and group purchasing", () => {
 
   it("shares headquarters benefits with the second store", () => {
     const withBranch = openSecondBranch(createInitialState(), "station").state;
-    const hq = upgradeLogistics(establishHeadquarters(withBranch).state).state;
+    const established = establishHeadquarters(withBranch).state;
+    expect(established.secondBranch?.headquarters).toEqual(established.headquarters);
+    const hq = upgradeLogistics(established).state;
+    expect(hq.secondBranch?.headquarters).toEqual(hq.headquarters);
     const next = runBusinessDay(hq);
     expect(next.secondBranch?.headquarters).toEqual(next.headquarters);
     expect(next.history[0].branchResults).toHaveLength(1);
+  });
+
+  it("gives the second store updated logistics benefits immediately", () => {
+    const withBranch = openSecondBranch(createInitialState(), "station").state;
+    const hq = establishHeadquarters(withBranch).state;
+    const central = upgradeLogistics(upgradeLogistics(hq).state).state;
+    const branch = central.secondBranch;
+    if (!branch) throw new Error("2호점이 없습니다.");
+    expect(branch.headquarters).toEqual(central.headquarters);
+    const branchWithCash: BusinessState = { ...branch, cash: central.cash };
+    const discount = LOGISTICS_LEVELS[2].purchaseDiscount;
+    expect(getPurchaseDiscount(branchWithCash)).toBe(discount);
+    expect(getIngredientCapacity(branchWithCash, INGREDIENTS[0])).toBe(
+      Math.round(INGREDIENTS[0].capacity * (1 + LOGISTICS_LEVELS[2].capacityBonus)),
+    );
+    const bought = buyIngredient(branchWithCash, "rice", 10);
+    expect(bought.purchased).toBe(10);
+    expect(bought.cost).toBeCloseTo(10 * INGREDIENTS[0].unitCost * (1 - discount), 5);
+    const ordered = placeSupplierOrder(branchWithCash, "pork", 20);
+    expect(ordered.order?.baseArrivesOn).toBe(branch.day + 1);
+    expect(ordered.order?.unitPrice).toBeCloseTo(
+      Math.round(2.1 * (1 - discount) * 100) / 100,
+      5,
+    );
   });
 });
 

@@ -53,6 +53,7 @@ import {
   getModuleIngredientUnit,
   getModuleSupplierName,
   getNextStoreGrade,
+  getPurchaseDiscount,
   getRecommendedOrders,
   getRecoveryAdvice,
   getRegionMarketForecast,
@@ -573,6 +574,9 @@ function renderMenus(store: BusinessState): string {
 }
 
 function renderIngredients(store: BusinessState): string {
+  const purchaseDiscount = getPurchaseDiscount(store);
+  const discountLabel =
+    purchaseDiscount > 0 ? ` · 공동 구매 -${Math.round(purchaseDiscount * 100)}%` : "";
   const stockByUnit = new Map<string, number>();
   let stockedIngredientCount = 0;
 
@@ -614,12 +618,13 @@ function renderIngredients(store: BusinessState): string {
     const rule = store.autoOrderRules.find((item) => item.ingredientId === definition.id);
     const reorderPoint = rule?.reorderPoint ?? 0;
     const orderQuantity = rule?.orderQuantity ?? 0;
+    const purchaseUnitCost = Math.round(definition.unitCost * (1 - purchaseDiscount) * 100) / 100;
     return `
       <article class="ingredient-item">
         <div class="ingredient-top"><strong>${displayName}</strong><span>${stock} / ${capacity} ${displayUnit}</span></div>
         <div class="stock-track"><span style="width:${percentage}%"></span></div>
         <div class="ingredient-bottom">
-          <small>구매 단가 ${money(definition.unitCost)} · ${expiryLabel}</small>
+          <small>구매 단가 ${money(purchaseUnitCost)}${discountLabel} · ${expiryLabel}</small>
           <button data-buy-ingredient="${definition.id}" class="buy-button">즉시 구매</button>
           <button data-order-ingredient="${definition.id}" class="buy-button">납품 주문</button>
         </div>
@@ -633,21 +638,28 @@ function renderIngredients(store: BusinessState): string {
 }
 
 function renderSuppliers(store: BusinessState): string {
+  const purchaseDiscount = getPurchaseDiscount(store);
+  const deliverySpeedup = getLogisticsLevel(store).deliverySpeedup;
+  const discountLabel =
+    purchaseDiscount > 0 ? `공동 구매 -${Math.round(purchaseDiscount * 100)}%` : "";
   return SUPPLIERS.map((supplier) => {
     const supplierName = getModuleSupplierName(store.businessType, supplier.id);
     const ingredientName = getModuleIngredientName(store.businessType, supplier.ingredientId);
     const status = store.suppliers.find((item) => item.supplierId === supplier.id);
     const unitPrice = status?.unitPrice ?? supplier.unitPrice;
+    const effectivePrice = Math.round(unitPrice * (1 - purchaseDiscount) * 100) / 100;
+    const deliveryDays = Math.max(1, supplier.deliveryDays - deliverySpeedup);
     const reliability = Math.round(status?.reliability ?? supplier.reliability);
     const multiplier = status?.priceMultiplier ?? 1;
     const percent = Math.round((multiplier - 1) * 100);
     const trendClass = percent > 0 ? "price-up" : percent < 0 ? "price-down" : "";
     const trendLabel = percent === 0 ? "기준가" : `기준가 대비 ${percent > 0 ? "+" : ""}${percent}%`;
+    const priceLabel = [discountLabel, trendLabel].filter(Boolean).join(" · ");
     const trustClass = reliability < 75 ? "trust-low" : reliability >= 90 ? "trust-high" : "";
     return `
       <article class="supplier-card">
-        <div><strong>${supplierName}</strong><small>${ingredientName} · 배송 ${supplier.deliveryDays}일 · <span class="${trustClass}">신뢰도 ${reliability}%</span></small></div>
-        <div class="report-result"><strong>${money(unitPrice)}</strong><small class="${trendClass}">${trendLabel}</small></div>
+        <div><strong>${supplierName}</strong><small>${ingredientName} · 배송 ${deliveryDays}일 · <span class="${trustClass}">신뢰도 ${reliability}%</span></small></div>
+        <div class="report-result"><strong>${money(effectivePrice)}</strong><small class="${trendClass}">${priceLabel}</small></div>
       </article>
     `;
   }).join("");

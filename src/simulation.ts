@@ -2849,11 +2849,15 @@ export function establishHeadquarters(
   if (state.cash < HEADQUARTERS_POLICY.openingCost) {
     return { state, established: false, reason: "본사 설립 비용이 부족해요." };
   }
+  const headquarters = { established: true, logisticsLevel: 0 };
   return {
     state: {
       ...state,
       cash: state.cash - HEADQUARTERS_POLICY.openingCost,
-      headquarters: { established: true, logisticsLevel: 0 },
+      headquarters,
+      secondBranch: state.secondBranch
+        ? { ...state.secondBranch, headquarters: { ...headquarters } }
+        : null,
     },
     established: true,
   };
@@ -2871,11 +2875,15 @@ export function upgradeLogistics(
   if (state.cash < next.upgradeCost) {
     return { state, upgraded: false, reason: "물류 투자 비용이 부족해요." };
   }
+  const headquarters = { ...state.headquarters, logisticsLevel: next.level };
   return {
     state: {
       ...state,
       cash: state.cash - next.upgradeCost,
-      headquarters: { ...state.headquarters, logisticsLevel: next.level },
+      headquarters,
+      secondBranch: state.secondBranch
+        ? { ...state.secondBranch, headquarters: { ...headquarters } }
+        : null,
     },
     upgraded: true,
   };

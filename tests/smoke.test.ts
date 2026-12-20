@@ -44,4 +44,11 @@ describe("app smoke", () => {
     expect(mainSource).toContain("getBrandAverageRating(view)");
     expect(mainSource).toContain("renderGrades(view)");
   });
+
+  it("shows logistics discounts and delivery speedup on purchasing screens", () => {
+    expect(mainSource).toContain("getPurchaseDiscount(store)");
+    expect(mainSource).toContain("const purchaseUnitCost = Math.round(definition.unitCost * (1 - purchaseDiscount) * 100) / 100;");
+    expect(mainSource).toContain("const deliveryDays = Math.max(1, supplier.deliveryDays - deliverySpeedup);");
+    expect(mainSource).toContain("공동 구매 -${Math.round(purchaseDiscount * 100)}%");
+  });
 });
