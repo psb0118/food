@@ -1,5 +1,6 @@
 import {
   BUSINESS_TYPES,
+  CHAIN_LOGISTICS_POLICY,
   DISTRICTS,
   INGREDIENTS,
   LOGISTICS_LEVELS,
@@ -13,7 +14,7 @@ export const SAVE_BACKUP_KEY = "everworld-business-save-backup";
 export const SAVE_SLOT_IDS = [1, 2, 3] as const;
 export type SaveSlotId = (typeof SAVE_SLOT_IDS)[number];
 export const SAVE_SLOT_PREFIX = "everworld-business-save-slot-";
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 
 export interface SaveEnvelope {
   version: number;
@@ -325,6 +326,52 @@ function addChainLogisticsFields(value: unknown): unknown {
   return next;
 }
 
+function normalizeChainStoreRules(value: unknown, count: number): unknown[] {
+  const rawRules = Array.isArray(value) ? value : [];
+  const fallback = {
+    orderThreshold: CHAIN_LOGISTICS_POLICY.defaultOrderThreshold,
+    transferPriority: "normal" as const,
+  };
+  return Array.from({ length: Math.max(1, count) }, (_, index) => {
+    const rule = rawRules[index];
+    if (!isRecord(rule)) return { ...fallback };
+    const threshold =
+      typeof rule.orderThreshold === "number" && Number.isFinite(rule.orderThreshold)
+        ? Math.min(
+            CHAIN_LOGISTICS_POLICY.maxOrderThreshold,
+            Math.max(CHAIN_LOGISTICS_POLICY.minOrderThreshold, Math.round(rule.orderThreshold)),
+          )
+        : fallback.orderThreshold;
+    const priority =
+      rule.transferPriority === "high" || rule.transferPriority === "normal" || rule.transferPriority === "low"
+        ? rule.transferPriority
+        : fallback.transferPriority;
+    return { orderThreshold: threshold, transferPriority: priority };
+  });
+}
+
+function addChainStoreRuleFields(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const extraBranches = Array.isArray(value.extraBranches) ? value.extraBranches : [];
+  const storeCount = 1 + (isRecord(value.secondBranch) ? 1 : 0) + extraBranches.length;
+  const budget =
+    typeof value.chainTransferBudget === "number" &&
+    Number.isFinite(value.chainTransferBudget) &&
+    value.chainTransferBudget >= 0
+      ? Math.min(CHAIN_LOGISTICS_POLICY.maxTransferBudget, Math.round(value.chainTransferBudget * 100) / 100)
+      : CHAIN_LOGISTICS_POLICY.defaultTransferBudget;
+  const next: Record<string, unknown> = {
+    ...value,
+    chainStoreRules: normalizeChainStoreRules(value.chainStoreRules, storeCount),
+    chainTransferBudget: budget,
+  };
+  if (isRecord(value.secondBranch)) next.secondBranch = addChainStoreRuleFields(value.secondBranch);
+  if (Array.isArray(value.extraBranches)) {
+    next.extraBranches = value.extraBranches.map((branch) => addChainStoreRuleFields(branch));
+  }
+  return next;
+}
+
 const SAVE_MIGRATIONS: Readonly<Record<number, SaveMigration>> = {
   1: (data) => ({ ...data, version: 2, state: addCashRiskFields(data.state) }),
   2: (data) => ({ ...data, version: 3, state: addYesterdaySettings(data.state) }),
@@ -336,6 +383,7 @@ const SAVE_MIGRATIONS: Readonly<Record<number, SaveMigration>> = {
     state: addCompanyTotalsFromHistory(addChainStateFields(data.state, true)),
   }),
   6: (data) => ({ ...data, version: 7, state: addChainLogisticsFields(data.state) }),
+  7: (data) => ({ ...data, version: 8, state: addChainStoreRuleFields(data.state) }),
 };
 
 const businessTypeIds = new Set<string>(BUSINESS_TYPES.map((item) => item.id));
@@ -459,6 +507,16 @@ function isAutoOrderRule(value: unknown): boolean {
     typeof value.enabled === "boolean" &&
     isFiniteNumber(value.reorderPoint) &&
     isFiniteNumber(value.orderQuantity)
+  );
+}
+
+function isChainStoreRule(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isFiniteNumber(value.orderThreshold) &&
+    value.orderThreshold >= CHAIN_LOGISTICS_POLICY.minOrderThreshold &&
+    value.orderThreshold <= CHAIN_LOGISTICS_POLICY.maxOrderThreshold &&
+    (value.transferPriority === "high" || value.transferPriority === "normal" || value.transferPriority === "low")
   );
 }
 
@@ -865,6 +923,13 @@ function isBusinessState(value: unknown, depth = 0): value is BusinessState {
     typeof value.chainLogisticsAuto === "boolean" &&
     Array.isArray(value.warehouseSupplierOrders) &&
     value.warehouseSupplierOrders.every(isSupplierOrder) &&
+    Array.isArray(value.chainStoreRules) &&
+    value.chainStoreRules.length >= 1 &&
+    value.chainStoreRules.length <= 4 &&
+    value.chainStoreRules.every(isChainStoreRule) &&
+    isFiniteNumber(value.chainTransferBudget) &&
+    value.chainTransferBudget >= 0 &&
+    value.chainTransferBudget <= CHAIN_LOGISTICS_POLICY.maxTransferBudget &&
     (value.lastSupplyChainEvent === null || isSupplyChainEvent(value.lastSupplyChainEvent)) &&
     (depth === 0
       ? isCompanyTotals(value.companyTotals)

@@ -233,7 +233,7 @@ describe("save data", () => {
       }),
     );
 
-    expect(SAVE_VERSION).toBe(7);
+    expect(SAVE_VERSION).toBe(8);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.state.cashShortageDays).toBe(0);
@@ -462,6 +462,36 @@ describe("save data", () => {
     if (kept.ok) expect(kept.state.companyTotals).toEqual(keptTotals.companyTotals);
   });
 
+  it("migrates version 7 saves with per-store chain rule defaults", () => {
+    const opened = openSecondBranch(createInitialState("restaurant"), "station").state;
+    const legacyBranch: Record<string, unknown> = { ...opened.secondBranch };
+    delete legacyBranch.chainStoreRules;
+    delete legacyBranch.chainTransferBudget;
+    const legacyState: Record<string, unknown> = {
+      ...opened,
+      secondBranch: legacyBranch,
+    };
+    delete legacyState.chainStoreRules;
+    delete legacyState.chainTransferBudget;
+
+    const parsed = parseSave(
+      JSON.stringify({ version: 7, savedAt: "2026-12-19T01:00:00.000Z", state: legacyState }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.state.chainStoreRules).toEqual([
+        { orderThreshold: 100, transferPriority: "normal" },
+        { orderThreshold: 100, transferPriority: "normal" },
+      ]);
+      expect(parsed.state.chainTransferBudget).toBe(0);
+      expect(parsed.state.secondBranch?.chainStoreRules).toEqual([
+        { orderThreshold: 100, transferPriority: "normal" },
+      ]);
+      expect(parsed.state.secondBranch?.chainTransferBudget).toBe(0);
+      expect(parseSave(serializeSave(parsed.state)).ok).toBe(true);
+    }
+  });
+
   it("migrates version 6 saves with chain logistics defaults", () => {
     const state = runBusinessDay(createInitialState("restaurant"));
     const legacyState: Record<string, unknown> = { ...state };
@@ -505,6 +535,13 @@ describe("save data", () => {
       { ...state, history: [{ ...report, logisticsCost: "50" }] },
       { ...state, history: [{ ...report, supplyChainEvent: { id: "broken" } }] },
       { ...state, chainLogisticsAuto: "yes" },
+      { ...state, chainStoreRules: "broken" },
+      { ...state, chainStoreRules: [] },
+      { ...state, chainStoreRules: [{ orderThreshold: 40, transferPriority: "normal" }] },
+      { ...state, chainStoreRules: [{ orderThreshold: 100, transferPriority: "urgent" }] },
+      { ...state, chainTransferBudget: -1 },
+      { ...state, chainTransferBudget: "500" },
+      { ...state, chainTransferBudget: 999_999 },
       { ...state, warehouseSupplierOrders: "broken" },
       { ...state, warehouseSupplierOrders: [{ id: "broken" }] },
       {

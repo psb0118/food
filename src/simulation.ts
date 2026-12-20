@@ -336,8 +336,23 @@ export interface ChainLogisticsPreview {
   transfers: ChainLogisticsTransfer[];
   orders: ChainLogisticsOrder[];
   totalTransferred: number;
+  totalTransferValue: number;
+  transferBudget: number;
   totalOrderCost: number;
   cashAfter: number;
+}
+
+export const CHAIN_TRANSFER_PRIORITIES = [
+  { id: "high", label: "높음", rank: 0 },
+  { id: "normal", label: "보통", rank: 1 },
+  { id: "low", label: "낮음", rank: 2 },
+] as const;
+
+export type ChainTransferPriority = (typeof CHAIN_TRANSFER_PRIORITIES)[number]["id"];
+
+export interface ChainStoreRule {
+  orderThreshold: number;
+  transferPriority: ChainTransferPriority;
 }
 
 export interface CompanyTotals {
@@ -447,6 +462,8 @@ export interface BusinessState {
   hqAutoManage?: boolean;
   chainLogisticsAuto?: boolean;
   warehouseSupplierOrders?: SupplierOrder[];
+  chainStoreRules?: ChainStoreRule[];
+  chainTransferBudget?: number;
   lastSupplyChainEvent?: SupplyChainEvent | null;
   companyTotals?: CompanyTotals;
 }
@@ -822,6 +839,14 @@ export const SECOND_STORE_POLICY = {
 export const HEADQUARTERS_POLICY = {
   openingCost: 2_500,
   supplierContractCost: 800,
+} as const;
+
+export const CHAIN_LOGISTICS_POLICY = {
+  minOrderThreshold: 50,
+  maxOrderThreshold: 200,
+  defaultOrderThreshold: 100,
+  maxTransferBudget: 10_000,
+  defaultTransferBudget: 0,
 } as const;
 
 export const ADDITIONAL_STORE_POLICY = {
@@ -2169,6 +2194,8 @@ export function createInitialState(businessType: BusinessTypeId = "restaurant"):
     hqAutoManage: false,
     chainLogisticsAuto: false,
     warehouseSupplierOrders: [],
+    chainStoreRules: [{ orderThreshold: CHAIN_LOGISTICS_POLICY.defaultOrderThreshold, transferPriority: "normal" }],
+    chainTransferBudget: CHAIN_LOGISTICS_POLICY.defaultTransferBudget,
     lastSupplyChainEvent: null,
     companyTotals: {
       totalRevenue: 0,
@@ -3053,6 +3080,80 @@ export function setChainLogisticsAuto(
   return { state: { ...state, chainLogisticsAuto: enabled }, updated: true };
 }
 
+export function getChainStoreRules(state: BusinessState): ChainStoreRule[] {
+  const stores = getAllStores(state);
+  const stored = state.chainStoreRules ?? [];
+  return stores.map((_, index) => {
+    const rule = stored[index];
+    const priority = rule?.transferPriority;
+    return {
+      orderThreshold:
+        typeof rule?.orderThreshold === "number" && Number.isFinite(rule.orderThreshold)
+          ? rule.orderThreshold
+          : CHAIN_LOGISTICS_POLICY.defaultOrderThreshold,
+      transferPriority:
+        priority === "high" || priority === "normal" || priority === "low" ? priority : "normal",
+    };
+  });
+}
+
+export function getChainTransferBudget(state: BusinessState): number {
+  const budget = state.chainTransferBudget;
+  return typeof budget === "number" && Number.isFinite(budget) && budget > 0 ? budget : 0;
+}
+
+export function setChainStoreRule(
+  state: BusinessState,
+  storeIndex: number,
+  patch: Partial<Pick<ChainStoreRule, "orderThreshold" | "transferPriority">>,
+): { state: BusinessState; updated: boolean; reason?: string } {
+  if (!state.headquarters.established) return { state, updated: false, reason: "본사를 먼저 설립해야 해요." };
+  const rules = getChainStoreRules(state);
+  const current = rules[storeIndex];
+  if (!Number.isInteger(storeIndex) || !current) {
+    return { state, updated: false, reason: "점포를 찾을 수 없어요." };
+  }
+  let orderThreshold = current.orderThreshold;
+  if (patch.orderThreshold !== undefined) {
+    if (typeof patch.orderThreshold !== "number" || !Number.isFinite(patch.orderThreshold)) {
+      return { state, updated: false, reason: "발주 기준이 올바르지 않아요." };
+    }
+    orderThreshold = clamp(
+      Math.round(patch.orderThreshold),
+      CHAIN_LOGISTICS_POLICY.minOrderThreshold,
+      CHAIN_LOGISTICS_POLICY.maxOrderThreshold,
+    );
+  }
+  let transferPriority = current.transferPriority;
+  if (patch.transferPriority !== undefined) {
+    if (!CHAIN_TRANSFER_PRIORITIES.some((item) => item.id === patch.transferPriority)) {
+      return { state, updated: false, reason: "이동 우선순위가 올바르지 않아요." };
+    }
+    transferPriority = patch.transferPriority;
+  }
+  return {
+    state: {
+      ...state,
+      chainStoreRules: rules.map((rule, index) =>
+        index === storeIndex ? { ...rule, orderThreshold, transferPriority } : rule,
+      ),
+    },
+    updated: true,
+  };
+}
+
+export function setChainTransferBudget(
+  state: BusinessState,
+  budget: number,
+): { state: BusinessState; updated: boolean; reason?: string } {
+  if (!state.headquarters.established) return { state, updated: false, reason: "본사를 먼저 설립해야 해요." };
+  if (typeof budget !== "number" || !Number.isFinite(budget)) {
+    return { state, updated: false, reason: "자동 이동 예산 한도가 올바르지 않아요." };
+  }
+  const rounded = Math.round(clamp(budget, 0, CHAIN_LOGISTICS_POLICY.maxTransferBudget) * 100) / 100;
+  return { state: { ...state, chainTransferBudget: rounded }, updated: true };
+}
+
 export function signSupplierContract(
   state: BusinessState,
   supplierId: string,
@@ -3148,25 +3249,44 @@ export function transferWarehouseToStore(
   return { state: { ...state, hqWarehouse, extraBranches }, transferred };
 }
 
-function getChainStoreTarget(store: BusinessState, definition: IngredientDefinition, expectedUsage: number): number {
+function getChainStoreTarget(
+  store: BusinessState,
+  definition: IngredientDefinition,
+  expectedUsage: number,
+  orderThreshold: number = CHAIN_LOGISTICS_POLICY.defaultOrderThreshold,
+): number {
   if (expectedUsage <= 0) return 0;
   const rule = store.autoOrderRules.find((item) => item.ingredientId === definition.id);
   const fallbackReorder = Math.min(definition.capacity, Math.max(10, Math.round((definition.capacity * 0.15) / 5) * 5));
-  const reorderPoint = rule?.reorderPoint ?? fallbackReorder;
+  const baseReorder = rule?.reorderPoint ?? fallbackReorder;
+  const reorderPoint = baseReorder * (orderThreshold / 100);
   const capacity = getIngredientCapacity(store, definition);
   return Math.min(capacity, Math.ceil((reorderPoint + expectedUsage) / 5) * 5);
 }
 
 export function previewChainLogistics(state: BusinessState): ChainLogisticsPreview {
+  const transferBudget = getChainTransferBudget(state);
   const empty: ChainLogisticsPreview = {
     transfers: [],
     orders: [],
     totalTransferred: 0,
+    totalTransferValue: 0,
+    transferBudget,
     totalOrderCost: 0,
     cashAfter: state.cash,
   };
   if (!state.headquarters.established) return empty;
   const stores = getAllStores(state);
+  const storeRules = getChainStoreRules(state);
+  const priorityRank = new Map(CHAIN_TRANSFER_PRIORITIES.map((item) => [item.id, item.rank]));
+  const storeOrder = stores
+    .map((_, index) => index)
+    .sort((a, b) => {
+      const rankDiff =
+        (priorityRank.get(storeRules[a]?.transferPriority ?? "normal") ?? 1) -
+        (priorityRank.get(storeRules[b]?.transferPriority ?? "normal") ?? 1);
+      return rankDiff !== 0 ? rankDiff : a - b;
+    });
   const usageByStore = stores.map((store) => getExpectedDailyUsage(store));
   const warehouseQty = new Map(getHqWarehouse(state).map((item) => [item.id, item.quantity]));
   const dueWarehouseOrders = (state.warehouseSupplierOrders ?? []).filter(
@@ -3203,22 +3323,31 @@ export function previewChainLogistics(state: BusinessState): ChainLogisticsPrevi
     ]),
   );
   const transfers: ChainLogisticsTransfer[] = [];
-  for (const definition of INGREDIENTS) {
-    for (let index = 0; index < stores.length; index += 1) {
-      const store = stores[index];
-      const usage = usageByStore[index];
-      if (!store || !usage) continue;
+  let remainingBudget = transferBudget > 0 ? transferBudget : Number.POSITIVE_INFINITY;
+  let totalTransferValue = 0;
+  for (const index of storeOrder) {
+    const store = stores[index];
+    const usage = usageByStore[index];
+    if (!store || !usage) continue;
+    const rule = storeRules[index];
+    const orderThreshold = rule?.orderThreshold ?? CHAIN_LOGISTICS_POLICY.defaultOrderThreshold;
+    for (const definition of INGREDIENTS) {
       const expected = usage.get(definition.id) ?? 0;
       if (expected <= 0) continue;
-      const target = getChainStoreTarget(store, definition, expected);
+      const target = getChainStoreTarget(store, definition, expected, orderThreshold);
       const stock = storeStock[index]?.get(definition.id) ?? 0;
       if (stock >= target) continue;
       const capacity = getIngredientCapacity(store, definition);
       const incoming = storeIncoming[index]?.get(definition.id) ?? 0;
       const room = Math.max(0, capacity - stock - incoming);
       const available = warehouseQty.get(definition.id) ?? 0;
-      const quantity = Math.floor(Math.min(target - stock, room, available));
+      const unitValue = getIngredientUnitCost(state, definition.id);
+      const budgetCap = unitValue > 0 ? Math.floor(remainingBudget / unitValue) : Number.POSITIVE_INFINITY;
+      const quantity = Math.floor(Math.min(target - stock, room, available, budgetCap));
       if (quantity <= 0) continue;
+      const moveValue = Math.round(quantity * unitValue * 100) / 100;
+      remainingBudget = Math.max(0, Math.round((remainingBudget - moveValue) * 100) / 100);
+      totalTransferValue = Math.round((totalTransferValue + moveValue) * 100) / 100;
       transfers.push({ storeIndex: index, storeName: store.businessName, ingredientId: definition.id, quantity });
       warehouseQty.set(definition.id, available - quantity);
       storeStock[index]?.set(definition.id, stock + quantity);
@@ -3233,7 +3362,14 @@ export function previewChainLogistics(state: BusinessState): ChainLogisticsPrevi
       const usage = usageByStore[index];
       if (!store || !usage) continue;
       const expected = usage.get(definition.id) ?? 0;
-      if (expected > 0) chainTarget += getChainStoreTarget(store, definition, expected);
+      if (expected > 0) {
+        chainTarget += getChainStoreTarget(
+          store,
+          definition,
+          expected,
+          storeRules[index]?.orderThreshold ?? CHAIN_LOGISTICS_POLICY.defaultOrderThreshold,
+        );
+      }
     }
     if (chainTarget <= 0) continue;
     let chainStock = (warehouseQty.get(definition.id) ?? 0) + (pendingWarehouse.get(definition.id) ?? 0);
@@ -3288,6 +3424,8 @@ export function previewChainLogistics(state: BusinessState): ChainLogisticsPrevi
     transfers,
     orders,
     totalTransferred: transfers.reduce((sum, item) => sum + item.quantity, 0),
+    totalTransferValue: Math.round(totalTransferValue * 100) / 100,
+    transferBudget,
     totalOrderCost: Math.round(orders.reduce((sum, item) => sum + item.cost, 0) * 100) / 100,
     cashAfter: Math.round(cash * 100) / 100,
   };
@@ -4115,6 +4253,8 @@ function createSecondBranchState(
     hqAutoManage: false,
     chainLogisticsAuto: false,
     warehouseSupplierOrders: [],
+    chainStoreRules: [{ orderThreshold: CHAIN_LOGISTICS_POLICY.defaultOrderThreshold, transferPriority: "normal" }],
+    chainTransferBudget: CHAIN_LOGISTICS_POLICY.defaultTransferBudget,
     lastSupplyChainEvent: null,
     companyTotals: undefined,
   };
@@ -4141,6 +4281,10 @@ export function openAdditionalBranch(
       ...state,
       cash: state.cash - ADDITIONAL_STORE_POLICY.openingCost,
       extraBranches: [...extras, createSecondBranchState(state, district, name)],
+      chainStoreRules: [
+        ...getChainStoreRules(state),
+        { orderThreshold: CHAIN_LOGISTICS_POLICY.defaultOrderThreshold, transferPriority: "normal" as const },
+      ],
     },
     opened: true,
   };
@@ -4162,6 +4306,10 @@ export function openSecondBranch(
       cash: state.cash - SECOND_STORE_POLICY.openingCost,
       secondBranch: createSecondBranchState(state, district),
       extraBranches: state.extraBranches ?? [],
+      chainStoreRules: [
+        ...getChainStoreRules(state),
+        { orderThreshold: CHAIN_LOGISTICS_POLICY.defaultOrderThreshold, transferPriority: "normal" as const },
+      ],
     },
     opened: true,
   };

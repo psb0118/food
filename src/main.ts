@@ -4,6 +4,8 @@ import {
   ADDITIONAL_STORE_POLICY,
   acquireCompany,
   BANKRUPTCY_POLICY,
+  CHAIN_LOGISTICS_POLICY,
+  CHAIN_TRANSFER_PRIORITIES,
   AUTO_ORDER_PRESETS,
   BUSINESS_TYPES,
   applyAutoOrderPreset,
@@ -33,6 +35,8 @@ import {
   getBrandAverageRating,
   getBranches,
   getBusinessType,
+  getChainStoreRules,
+  getChainTransferBudget,
   getCompanyTotals,
   getCreditLimit,
   getDailyChecklist,
@@ -79,6 +83,8 @@ import {
   openAdditionalBranch,
   previewChainLogistics,
   setChainLogisticsAuto,
+  setChainStoreRule,
+  setChainTransferBudget,
   setHqAutoManage,
   signSupplierContract,
   transferWarehouseToStore,
@@ -126,6 +132,7 @@ import {
   type AutoOrderPresetId,
   type BusinessState,
   type BusinessTypeId,
+  type ChainTransferPriority,
   type DailyReport,
   type DistrictId,
   type ExpansionFeatureId,
@@ -1294,6 +1301,8 @@ function renderHqPanel(): string {
   const contractSupplier = SUPPLIERS.find((supplier) => supplier.id === state.supplierContractId);
   const warehouse = getHqWarehouse(state);
   const stores = getAllStores(state);
+  const storeRules = getChainStoreRules(state);
+  const transferBudget = getChainTransferBudget(state);
   const warehouseText = warehouse
     .filter((item) => item.quantity > 0)
     .map((item) => `${getModuleIngredientName(state.businessType, item.id)} ${item.quantity}`)
@@ -1343,8 +1352,40 @@ function renderHqPanel(): string {
     <div class="hq-card">
       <div class="branch-top"><strong>체인 물류 자동화</strong><span>${state.chainLogisticsAuto ? "자동 실행 중" : "꺼짐"}</span></div>
       <label class="toggle-row"><input type="checkbox" data-toggle-chain-logistics ${state.chainLogisticsAuto ? "checked" : ""}><span><b>창고·매장 자동 보충</b><small>${state.chainLogisticsAuto ? "하루 영업 시작 시 창고 입고, 부족 매장 이동, 자동 발주를 처리해요." : "켜면 공동 창고와 부족한 매장 재고를 본사가 자동으로 채워요."}</small></span></label>
+      <div class="chain-rules">
+        <div class="branch-top"><strong>점포별 발주 기준 · 이동 우선순위</strong><span>발주 기준 100% = 기존 기준</span></div>
+        ${stores.map((store, index) => {
+          const rule = storeRules[index] ?? { orderThreshold: CHAIN_LOGISTICS_POLICY.defaultOrderThreshold, transferPriority: "normal" as const };
+          const label = chainStoreLabel(index);
+          return `
+            <div class="chain-store-rule">
+              <div class="chain-rule-top"><strong>${label} · ${escapeHtml(store.businessName)}</strong><span>${CHAIN_TRANSFER_PRIORITIES.find((item) => item.id === rule.transferPriority)?.label ?? "보통"}</span></div>
+              <div class="chain-rule-controls">
+                <span class="auto-point">
+                  <button type="button" data-chain-threshold-delta="-10" data-chain-store-index="${index}" aria-label="${label} 발주 기준 낮추기">−</button>
+                  <small>발주 기준 ${rule.orderThreshold}%</small>
+                  <button type="button" data-chain-threshold-delta="10" data-chain-store-index="${index}" aria-label="${label} 발주 기준 높이기">+</button>
+                </span>
+                <label class="chain-priority-label">이동 우선순위
+                  <select data-chain-store-priority="${index}" aria-label="${label} 이동 우선순위">
+                    ${CHAIN_TRANSFER_PRIORITIES.map((priority) => `<option value="${priority.id}" ${rule.transferPriority === priority.id ? "selected" : ""}>${priority.label}</option>`).join("")}
+                  </select>
+                </label>
+              </div>
+            </div>
+          `;
+        }).join("")}
+        <div class="chain-budget-row">
+          <label for="chainTransferBudgetInput">자동 이동 예산 한도</label>
+          <input id="chainTransferBudgetInput" type="number" min="0" max="${CHAIN_LOGISTICS_POLICY.maxTransferBudget * 1000}" step="100000" value="${Math.round(transferBudget * 1000)}" aria-label="자동 이동 예산 한도(원)">
+          <span>원 · 0이면 제한 없음</span>
+          <button type="button" class="buy-button" data-apply-transfer-budget>한도 적용</button>
+        </div>
+        <small>발주 기준은 재료별 발주점에 곱해져 목표 재고를 정해요. 높을수록 더 미리 채우고, 낮을수록 적게 보관해요. 우선순위가 높은 점포부터 창고 재고를 받아요. 예산 한도는 하루 자동 이동 재고의 구매 가치 상한이에요.</small>
+      </div>
       <div class="branch-top"><strong>실행 전 미리보기</strong><span>예상 발주비 ${money(chainPlan.totalOrderCost)} · 이동 ${chainPlan.totalTransferred}개</span></div>
       <small>매장 이동: ${escapeHtml(chainTransferText)}</small>
+      <small>자동 이동 예산: ${transferBudget > 0 ? `${money(chainPlan.totalTransferValue)} / ${money(transferBudget)}` : `한도 없음 · 이동 가치 ${money(chainPlan.totalTransferValue)}`}</small>
       <small>자동 발주: ${escapeHtml(chainOrderText)}</small>
       <small>발주 후 예상 현금 ${money(chainPlan.cashAfter)}</small>
       ${pendingWhText ? `<small class="hint">창고 입고 예정: ${escapeHtml(pendingWhText)}</small>` : ""}
@@ -2738,6 +2779,37 @@ $("#hqPanel").addEventListener("click", (event) => {
     render();
     return;
   }
+  const thresholdButton = target.closest<HTMLButtonElement>("[data-chain-threshold-delta]");
+  if (thresholdButton) {
+    const storeIndex = Number(thresholdButton.dataset.chainStoreIndex);
+    const delta = Number(thresholdButton.dataset.chainThresholdDelta);
+    const current = getChainStoreRules(state)[storeIndex];
+    if (!Number.isInteger(storeIndex) || !current || !Number.isFinite(delta)) return;
+    const result = setChainStoreRule(state, storeIndex, { orderThreshold: current.orderThreshold + delta });
+    state = result.state;
+    const label = storeIndex === 0 ? "본점" : `${storeIndex + 1}호점`;
+    if (result.updated) showMessage(`${label} 발주 기준을 ${getChainStoreRules(state)[storeIndex]?.orderThreshold ?? current.orderThreshold}%로 바꿨어요.`);
+    else showMessage(result.reason ?? "발주 기준을 바꿀 수 없어요.");
+    render();
+    return;
+  }
+  if (target.closest("[data-apply-transfer-budget]")) {
+    const input = document.querySelector<HTMLInputElement>("#chainTransferBudgetInput");
+    const raw = input?.value.trim() ?? "";
+    const won = Number(raw);
+    if (raw === "" || !Number.isFinite(won) || won < 0) {
+      showMessage("자동 이동 예산 한도를 0 이상의 숫자로 입력해 주세요.");
+      return;
+    }
+    const result = setChainTransferBudget(state, won / 1000);
+    state = result.state;
+    if (result.updated) {
+      const nextBudget = getChainTransferBudget(state);
+      showMessage(nextBudget > 0 ? `자동 이동 예산 한도를 ${withJosa(money(nextBudget), "으로", "로")} 정했어요.` : "자동 이동 예산 한도를 없앴어요.");
+    } else showMessage(result.reason ?? "자동 이동 예산 한도를 바꿀 수 없어요.");
+    render();
+    return;
+  }
   if (target.closest("[data-buy-warehouse]")) {
     const ingredientId = document.querySelector<HTMLSelectElement>("#hqWarehouseIngredient")?.value as IngredientId;
     const quantity = Number(document.querySelector<HTMLInputElement>("#hqWarehouseQuantity")?.value);
@@ -2764,6 +2836,21 @@ $("#hqPanel").addEventListener("click", (event) => {
     showMessage(result.signed ? "공급 계약을 맺었어요. 주문 단가가 5% 더 내려가요." : result.reason ?? "공급 계약을 맺지 못했어요.");
     render();
   }
+});
+
+$("#hqPanel").addEventListener("change", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLSelectElement) || !target.matches("[data-chain-store-priority]")) return;
+  const storeIndex = Number(target.dataset.chainStorePriority);
+  const priority = target.value as ChainTransferPriority;
+  const result = setChainStoreRule(state, storeIndex, { transferPriority: priority });
+  state = result.state;
+  if (result.updated) {
+    const label = storeIndex === 0 ? "본점" : `${storeIndex + 1}호점`;
+    const priorityLabel = CHAIN_TRANSFER_PRIORITIES.find((item) => item.id === priority)?.label ?? "보통";
+    showMessage(`${label} 이동 우선순위를 ${priorityLabel}으로 바꿨어요.`);
+  } else showMessage(result.reason ?? "이동 우선순위를 바꿀 수 없어요.");
+  render();
 });
 
 $("#branchPanel").addEventListener("click", (event) => {

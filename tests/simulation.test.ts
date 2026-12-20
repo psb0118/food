@@ -117,8 +117,11 @@ import {
 import {
   ADDITIONAL_STORE_POLICY,
   buyToWarehouse,
+  CHAIN_LOGISTICS_POLICY,
   createSupplyChainEvent,
   getBranches,
+  getChainStoreRules,
+  getChainTransferBudget,
   getCompanyTotals,
   getHqWarehouse,
   getLogisticsDailyCost,
@@ -126,6 +129,8 @@ import {
   openAdditionalBranch,
   previewChainLogistics,
   setChainLogisticsAuto,
+  setChainStoreRule,
+  setChainTransferBudget,
   setHqAutoManage,
   signSupplierContract,
   transferWarehouseToStore,
@@ -1929,6 +1934,106 @@ describe("chain logistics automation", () => {
     expect(enabled.updated).toBe(true);
     expect(enabled.state.chainLogisticsAuto).toBe(true);
     expect(setChainLogisticsAuto(enabled.state, false).state.chainLogisticsAuto).toBe(false);
+  });
+
+  it("validates and clamps per-store chain rules and the transfer budget", () => {
+    const beforeHq = openSecondBranch(createInitialState("restaurant"), "station").state;
+    expect(getChainStoreRules(beforeHq)).toHaveLength(2);
+    expect(setChainStoreRule(beforeHq, 0, { orderThreshold: 120 }).updated).toBe(false);
+    expect(setChainTransferBudget(beforeHq, 100).updated).toBe(false);
+
+    const base = createEmptyChainState();
+    expect(getChainStoreRules(base)).toEqual([
+      { orderThreshold: 100, transferPriority: "normal" },
+      { orderThreshold: 100, transferPriority: "normal" },
+    ]);
+    const high = setChainStoreRule(base, 0, { orderThreshold: 999, transferPriority: "high" });
+    expect(high.updated).toBe(true);
+    expect(getChainStoreRules(high.state)[0]).toEqual({ orderThreshold: 200, transferPriority: "high" });
+    expect(getChainStoreRules(setChainStoreRule(base, 1, { orderThreshold: 1 }).state)[1]?.orderThreshold).toBe(50);
+    expect(setChainStoreRule(base, 0, { orderThreshold: Number.NaN }).updated).toBe(false);
+    expect(setChainStoreRule(base, 0, { transferPriority: "urgent" as never }).updated).toBe(false);
+    expect(setChainStoreRule(base, 5, { orderThreshold: 120 }).updated).toBe(false);
+
+    const budget = setChainTransferBudget(base, 999_999);
+    expect(budget.updated).toBe(true);
+    expect(getChainTransferBudget(budget.state)).toBe(CHAIN_LOGISTICS_POLICY.maxTransferBudget);
+    expect(getChainTransferBudget(setChainTransferBudget(base, -50).state)).toBe(0);
+    expect(setChainTransferBudget(base, Number.NaN).updated).toBe(false);
+  });
+
+  it("uses each store order threshold when planning targets", () => {
+    const base = createEmptyChainState();
+    const defaultPreview = previewChainLogistics(base);
+    const defaultQuantity = defaultPreview.orders.reduce((sum, order) => sum + order.quantity, 0);
+    expect(defaultQuantity).toBeGreaterThan(0);
+
+    const lowState = setChainStoreRule(base, 0, { orderThreshold: 50 }).state;
+    const lowPreview = previewChainLogistics(lowState);
+    const lowQuantity = lowPreview.orders.reduce((sum, order) => sum + order.quantity, 0);
+    expect(lowQuantity).toBeLessThan(defaultQuantity);
+
+    const highState = setChainStoreRule(base, 0, { orderThreshold: 200 }).state;
+    const highPreview = previewChainLogistics(highState);
+    const highQuantity = highPreview.orders.reduce((sum, order) => sum + order.quantity, 0);
+    expect(highQuantity).toBeGreaterThan(defaultQuantity);
+
+    const ran = runBusinessDay(lowState);
+    expect(ran.history[0]?.chainLogistics?.totalOrderCost).toBeCloseTo(lowPreview.totalOrderCost, 5);
+  });
+
+  it("gives limited warehouse stock to higher-priority stores first", () => {
+    const base = createEmptyChainState();
+    const scarce: BusinessState = {
+      ...base,
+      chainLogisticsAuto: true,
+      hqWarehouse: INGREDIENTS.map((definition) => ({
+        id: definition.id,
+        quantity: definition.id === "rice" ? 5 : 0,
+      })),
+    };
+    const prioritized = setChainStoreRule(
+      setChainStoreRule(scarce, 0, { transferPriority: "low" }).state,
+      1,
+      { transferPriority: "high" },
+    ).state;
+    const preview = previewChainLogistics(prioritized);
+    const riceTransfers = preview.transfers.filter((transfer) => transfer.ingredientId === "rice");
+    expect(riceTransfers.length).toBeGreaterThan(0);
+    expect(riceTransfers[0]?.storeIndex).toBe(1);
+    expect(riceTransfers.find((transfer) => transfer.storeIndex === 0)).toBeUndefined();
+    expect(riceTransfers.reduce((sum, transfer) => sum + transfer.quantity, 0)).toBe(5);
+
+    const ran = runBusinessDay(prioritized);
+    expect(ran.history[0]?.chainLogistics?.transfers).toEqual(preview.transfers);
+  });
+
+  it("caps daily automatic transfer value with the transfer budget", () => {
+    const base = createEmptyChainState();
+    const stocked: BusinessState = {
+      ...base,
+      chainLogisticsAuto: false,
+      hqWarehouse: INGREDIENTS.map((definition) => ({ id: definition.id, quantity: definition.capacity * 2 })),
+    };
+    const unlimited = previewChainLogistics(stocked);
+    expect(unlimited.transferBudget).toBe(0);
+    expect(unlimited.totalTransferValue).toBeGreaterThan(0);
+
+    const budgetState = setChainTransferBudget(stocked, 20).state;
+    const limited = previewChainLogistics(budgetState);
+    expect(limited.transferBudget).toBe(20);
+    expect(limited.totalTransferValue).toBeGreaterThan(0);
+    expect(limited.totalTransferValue).toBeLessThanOrEqual(20.001);
+    expect(limited.totalTransferred).toBeLessThan(unlimited.totalTransferred);
+
+    const ran = runBusinessDay({ ...budgetState, chainLogisticsAuto: true });
+    const report = ran.history[0];
+    expect(report?.chainLogistics?.transfers).toEqual(limited.transfers);
+    expect(report?.chainLogistics?.totalTransferred).toBe(limited.totalTransferred);
+    expect(report?.chainLogistics?.orders).toHaveLength(0);
+    const warehouseBefore = stocked.hqWarehouse?.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+    const warehouseAfter = ran.hqWarehouse?.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+    expect(warehouseBefore - warehouseAfter).toBe(limited.totalTransferred);
   });
 
   it("previews automatic warehouse orders and records them in the daily report", () => {
