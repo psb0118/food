@@ -2,13 +2,14 @@ import {
   BUSINESS_TYPES,
   DISTRICTS,
   INGREDIENTS,
+  LOGISTICS_LEVELS,
   MARKET_REGIONS,
   SUPPLIERS,
   type BusinessState,
 } from "./simulation";
 
 export const SAVE_STORAGE_KEY = "everworld-business-save";
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 export interface SaveEnvelope {
   version: number;
@@ -121,11 +122,194 @@ function addBranchCashFlowToHistory(state: unknown): unknown {
   return changed ? { ...state, history: nextHistory } : state;
 }
 
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function fixWarehouseStock(value: unknown): Array<{ id: string; quantity: number }> {
+  const source: unknown[] = Array.isArray(value) ? value : [];
+  return INGREDIENTS.map((definition) => {
+    const found = source.find(
+      (item) =>
+        isRecord(item) &&
+        item.id === definition.id &&
+        isFiniteNumber(item.quantity) &&
+        item.quantity >= 0,
+    );
+    return {
+      id: definition.id,
+      quantity: isRecord(found) && isFiniteNumber(found.quantity) ? found.quantity : 0,
+    };
+  });
+}
+
+function fixLegacyReports(
+  value: unknown,
+  isMain: boolean,
+  hqEstablished: boolean,
+  dailyCost: number,
+  discountRate: number,
+): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((report) => {
+    if (!isRecord(report)) return report;
+    const ingredientCost = isFiniteNumber(report.ingredientCost) ? report.ingredientCost : 0;
+    const expiredCost = isFiniteNumber(report.expiredCost) ? report.expiredCost : 0;
+    const hqDiscountSaved =
+      isFiniteNumber(report.hqDiscountSaved) && report.hqDiscountSaved >= 0
+        ? report.hqDiscountSaved
+        : hqEstablished && discountRate > 0 && discountRate < 1
+          ? roundMoney(((ingredientCost + expiredCost) * discountRate) / (1 - discountRate))
+          : 0;
+    const logisticsCost =
+      isFiniteNumber(report.logisticsCost) && report.logisticsCost >= 0
+        ? report.logisticsCost
+        : hqEstablished && isMain
+          ? dailyCost
+          : 0;
+    const eventCost = isFiniteNumber(report.eventCost) && report.eventCost >= 0 ? report.eventCost : 0;
+    return {
+      ...report,
+      hqDiscountSaved,
+      logisticsCost,
+      eventCost,
+      supplyChainEvent: report.supplyChainEvent === undefined ? null : report.supplyChainEvent,
+    };
+  });
+}
+
+function addChainStateFields(
+  value: unknown,
+  isMain: boolean,
+  shared?: { hqEstablished: boolean; dailyCost: number; discountRate: number },
+): unknown {
+  if (!isRecord(value)) return value;
+  const hqRecord = isRecord(value.headquarters) ? value.headquarters : null;
+  const hqEstablished = hqRecord?.established === true;
+  const logisticsLevel =
+    hqEstablished && hqRecord && isFiniteNumber(hqRecord.logisticsLevel)
+      ? LOGISTICS_LEVELS.find((item) => item.level === hqRecord.logisticsLevel)
+      : undefined;
+  const context =
+    shared ?? {
+      hqEstablished,
+      dailyCost: logisticsLevel?.dailyCost ?? 0,
+      discountRate: logisticsLevel?.purchaseDiscount ?? 0,
+    };
+  const extraSource: unknown[] = Array.isArray(value.extraBranches) ? value.extraBranches : [];
+  const extraBranches = extraSource.map((branch) => addChainStateFields(branch, false, context));
+  const secondBranch =
+    value.secondBranch === undefined
+      ? null
+      : isRecord(value.secondBranch)
+        ? addChainStateFields(value.secondBranch, false, context)
+        : value.secondBranch;
+  const supplierContractId =
+    typeof value.supplierContractId === "string" && supplierIds.has(value.supplierContractId)
+      ? value.supplierContractId
+      : null;
+  return {
+    ...value,
+    history: fixLegacyReports(
+      value.history,
+      isMain,
+      context.hqEstablished,
+      context.dailyCost,
+      context.discountRate,
+    ),
+    secondBranch,
+    extraBranches,
+    supplierContractId,
+    hqWarehouse: fixWarehouseStock(value.hqWarehouse),
+    hqAutoManage: typeof value.hqAutoManage === "boolean" ? value.hqAutoManage : false,
+    lastSupplyChainEvent:
+      value.lastSupplyChainEvent === undefined || value.lastSupplyChainEvent === null
+        ? null
+        : value.lastSupplyChainEvent,
+  };
+}
+
+function hasMeaningfulCompanyTotals(value: unknown): boolean {
+  return (
+    isCompanyTotals(value) &&
+    [
+      value.totalRevenue,
+      value.totalNetProfit,
+      value.totalIngredientCost,
+      value.totalExpiredCost,
+      value.hqDiscountSaved,
+      value.logisticsCost,
+      value.eventCost,
+    ].some((entry) => entry !== 0)
+  );
+}
+
+function addCompanyTotalsFromHistory(state: unknown): unknown {
+  if (!isRecord(state)) return state;
+  if (hasMeaningfulCompanyTotals(state.companyTotals)) return state;
+  const stores: Record<string, unknown>[] = [state];
+  if (isRecord(state.secondBranch)) stores.push(state.secondBranch);
+  if (Array.isArray(state.extraBranches)) {
+    for (const branch of state.extraBranches) {
+      if (isRecord(branch)) stores.push(branch);
+    }
+  }
+  let totalIngredientCost = 0;
+  let totalExpiredCost = 0;
+  let hqDiscountSaved = 0;
+  let logisticsCost = 0;
+  let eventCost = 0;
+  for (const store of stores) {
+    const history: unknown[] = Array.isArray(store.history) ? store.history : [];
+    for (const report of history) {
+      if (!isRecord(report)) continue;
+      const ingredientCost = isFiniteNumber(report.ingredientCost) ? report.ingredientCost : 0;
+      const expiredCost = isFiniteNumber(report.expiredCost) ? report.expiredCost : 0;
+      totalIngredientCost += ingredientCost + expiredCost;
+      totalExpiredCost += expiredCost;
+      hqDiscountSaved += isFiniteNumber(report.hqDiscountSaved) ? report.hqDiscountSaved : 0;
+      logisticsCost += isFiniteNumber(report.logisticsCost) ? report.logisticsCost : 0;
+      eventCost += isFiniteNumber(report.eventCost) ? report.eventCost : 0;
+    }
+  }
+  const sumStoreTotal = (field: "totalRevenue" | "totalNetProfit", historyField: "revenue" | "netProfit"): number =>
+    stores.reduce<number>((sum, store) => {
+      if (isFiniteNumber(store[field])) return sum + store[field];
+      const history: unknown[] = Array.isArray(store.history) ? store.history : [];
+      return (
+        sum +
+        history.reduce<number>(
+          (historySum, report) =>
+            historySum +
+            (isRecord(report) && isFiniteNumber(report[historyField]) ? report[historyField] : 0),
+          0,
+        )
+      );
+    }, 0);
+  return {
+    ...state,
+    companyTotals: {
+      totalRevenue: roundMoney(sumStoreTotal("totalRevenue", "revenue")),
+      totalNetProfit: roundMoney(sumStoreTotal("totalNetProfit", "netProfit")),
+      totalIngredientCost: roundMoney(totalIngredientCost),
+      totalExpiredCost: roundMoney(totalExpiredCost),
+      hqDiscountSaved: roundMoney(hqDiscountSaved),
+      logisticsCost: roundMoney(logisticsCost),
+      eventCost: roundMoney(eventCost),
+    },
+  };
+}
+
 const SAVE_MIGRATIONS: Readonly<Record<number, SaveMigration>> = {
   1: (data) => ({ ...data, version: 2, state: addCashRiskFields(data.state) }),
   2: (data) => ({ ...data, version: 3, state: addYesterdaySettings(data.state) }),
   3: (data) => ({ ...data, version: 4, state: addBranchTaxToFinance(data.state) }),
   4: (data) => ({ ...data, version: 5, state: addBranchCashFlowToHistory(data.state) }),
+  5: (data) => ({
+    ...data,
+    version: 6,
+    state: addCompanyTotalsFromHistory(addChainStateFields(data.state, true)),
+  }),
 };
 
 const businessTypeIds = new Set<string>(BUSINESS_TYPES.map((item) => item.id));
@@ -278,8 +462,53 @@ function isHeadquarters(value: unknown): boolean {
   return (
     isRecord(value) &&
     typeof value.established === "boolean" &&
-    isFiniteNumber(value.logisticsLevel)
+    isFiniteNumber(value.logisticsLevel) &&
+    Number.isInteger(value.logisticsLevel) &&
+    LOGISTICS_LEVELS.some((item) => item.level === value.logisticsLevel)
   );
+}
+
+function isSupplyChainEvent(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.id) &&
+    isFiniteNumber(value.day) &&
+    Number.isInteger(value.day) &&
+    value.day >= 1 &&
+    isString(value.title) &&
+    isString(value.detail) &&
+    typeof value.mitigated === "boolean" &&
+    isFiniteNumber(value.cost) &&
+    value.cost >= 0
+  );
+}
+
+function isCompanyTotals(value: unknown): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    isFiniteNumber(value.totalRevenue) &&
+    isFiniteNumber(value.totalNetProfit) &&
+    isFiniteNumber(value.totalIngredientCost) &&
+    value.totalIngredientCost >= 0 &&
+    isFiniteNumber(value.totalExpiredCost) &&
+    value.totalExpiredCost >= 0 &&
+    isFiniteNumber(value.hqDiscountSaved) &&
+    value.hqDiscountSaved >= 0 &&
+    isFiniteNumber(value.logisticsCost) &&
+    value.logisticsCost >= 0 &&
+    isFiniteNumber(value.eventCost) &&
+    value.eventCost >= 0
+  );
+}
+
+function isWarehouseStock(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length !== INGREDIENTS.length) return false;
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!isIngredientStock(item) || seen.has(item.id)) return false;
+    seen.add(item.id);
+  }
+  return seen.size === INGREDIENTS.length;
 }
 
 function isFranchise(value: unknown): boolean {
@@ -430,7 +659,14 @@ function isDailyReport(value: unknown): boolean {
     !isString(value.storeGrade) ||
     typeof value.kitchenLimited !== "boolean" ||
     !dailyReportNumberFields.every((field) => isFiniteNumber(value[field])) ||
-    !dailyReportArrayFields.every((field) => Array.isArray(value[field]))
+    !dailyReportArrayFields.every((field) => Array.isArray(value[field])) ||
+    !isFiniteNumber(value.hqDiscountSaved) ||
+    value.hqDiscountSaved < 0 ||
+    !isFiniteNumber(value.logisticsCost) ||
+    value.logisticsCost < 0 ||
+    !isFiniteNumber(value.eventCost) ||
+    value.eventCost < 0 ||
+    (value.supplyChainEvent !== null && !isSupplyChainEvent(value.supplyChainEvent))
   ) {
     return false;
   }
@@ -478,6 +714,7 @@ function isDailyReport(value: unknown): boolean {
 function isBusinessState(value: unknown, depth = 0): value is BusinessState {
   if (!isRecord(value) || depth > 1) return false;
   const secondBranch = value.secondBranch;
+  const extraBranches = value.extraBranches;
   return (
     isString(value.businessName) &&
     typeof value.businessType === "string" &&
@@ -535,17 +772,20 @@ function isBusinessState(value: unknown, depth = 0): value is BusinessState {
     value.history.every(isDailyReport) &&
     (value.yesterdaySettings === null || isStoreSettingsSnapshot(value.yesterdaySettings)) &&
     (secondBranch === null || isBusinessState(secondBranch, depth + 1)) &&
-    (value.extraBranches === undefined ||
-      (Array.isArray(value.extraBranches) &&
-        value.extraBranches.length <= 2 &&
-        value.extraBranches.every((branch) => isBusinessState(branch, depth + 1)))) &&
-    (value.supplierContractId === undefined ||
-      value.supplierContractId === null ||
-      isString(value.supplierContractId)) &&
-    (value.hqWarehouse === undefined ||
-      (Array.isArray(value.hqWarehouse) && value.hqWarehouse.every(isIngredientStock))) &&
-    (value.hqAutoManage === undefined || typeof value.hqAutoManage === "boolean") &&
-    (value.companyTotals === undefined || isRecord(value.companyTotals))
+    Array.isArray(extraBranches) &&
+    extraBranches.length <= 2 &&
+    (extraBranches.length === 0 || secondBranch !== null) &&
+    extraBranches.every((branch) => isBusinessState(branch, depth + 1)) &&
+    (value.supplierContractId === null ||
+      (isString(value.supplierContractId) && supplierIds.has(value.supplierContractId))) &&
+    (value.supplierContractId === null ||
+      (isRecord(value.headquarters) && value.headquarters.established === true)) &&
+    isWarehouseStock(value.hqWarehouse) &&
+    typeof value.hqAutoManage === "boolean" &&
+    (value.lastSupplyChainEvent === null || isSupplyChainEvent(value.lastSupplyChainEvent)) &&
+    (depth === 0
+      ? isCompanyTotals(value.companyTotals)
+      : value.companyTotals === undefined || isCompanyTotals(value.companyTotals))
   );
 }
 

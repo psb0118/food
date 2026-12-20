@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  INGREDIENTS,
   createInitialState,
   openSecondBranch,
   placeSupplierOrder,
@@ -225,7 +226,7 @@ describe("save data", () => {
       }),
     );
 
-    expect(SAVE_VERSION).toBe(5);
+    expect(SAVE_VERSION).toBe(6);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.state.cashShortageDays).toBe(0);
@@ -330,6 +331,162 @@ describe("save data", () => {
         expect(savedAgain.state.history[0]?.netCashFlow).toBeCloseTo(report.netCashFlow, 5);
       }
     }
+  });
+
+  it("migrates version 5 saves by reconstructing cumulative chain totals and new fields", () => {
+    const base = runBusinessDay(openSecondBranch(createInitialState("restaurant"), "station").state);
+    const[migratedBase, legacyBranch] = (() => {
+      const stripReport = (report: Record<string, unknown>): Record<string, unknown> => {
+        const copy = { ...report };
+        delete copy.hqDiscountSaved;
+        delete copy.logisticsCost;
+        delete copy.eventCost;
+        delete copy.supplyChainEvent;
+        return copy;
+      };
+      const branch = base.secondBranch;
+      if (!branch) throw new Error("missing branch");
+      return [
+        base.history.map((report) => stripReport(report as unknown as Record<string, unknown>)),
+        {
+          ...branch,
+          history: branch.history.map((report) =>
+            stripReport(report as unknown as Record<string, unknown>),
+          ),
+        },
+      ];
+    })();
+    const legacyMain: Record<string, unknown> = {
+      ...base,
+      headquarters: { established: true, logisticsLevel: 2 },
+      history: migratedBase,
+      secondBranch: legacyBranch,
+    };
+    delete legacyMain.companyTotals;
+    delete legacyMain.extraBranches;
+    delete legacyMain.supplierContractId;
+    delete legacyMain.hqWarehouse;
+    delete legacyMain.hqAutoManage;
+    delete legacyMain.lastSupplyChainEvent;
+
+    const parsed = parseSave(
+      JSON.stringify({
+        version: 5,
+        savedAt: "2026-12-19T01:00:00.000Z",
+        state: legacyMain,
+      }),
+    );
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const mainReport = base.history[0];
+    const branchReport = base.secondBranch?.history[0];
+    if (!mainReport || !branchReport) throw new Error("missing reports");
+    const dailyCost = 50;
+    const discountRate = 0.15;
+    const estimate = (cost: number): number => Math.round(((cost * discountRate) / (1 - discountRate)) * 100) / 100;
+    const mainCost = mainReport.ingredientCost + mainReport.expiredCost;
+    const branchCost = branchReport.ingredientCost + branchReport.expiredCost;
+    expect(parsed.state.companyTotals).toEqual({
+      totalRevenue: Math.round((base.totalRevenue + (base.secondBranch?.totalRevenue ?? 0)) * 100) / 100,
+      totalNetProfit: Math.round((base.totalNetProfit + (base.secondBranch?.totalNetProfit ?? 0)) * 100) / 100,
+      totalIngredientCost: Math.round((mainCost + branchCost) * 100) / 100,
+      totalExpiredCost: Math.round((mainReport.expiredCost + branchReport.expiredCost) * 100) / 100,
+      hqDiscountSaved: Math.round((estimate(mainCost) + estimate(branchCost)) * 100) / 100,
+      logisticsCost: dailyCost * base.history.length,
+      eventCost: 0,
+    });
+    expect(parsed.state.history[0]?.hqDiscountSaved).toBeCloseTo(estimate(mainCost), 5);
+    expect(parsed.state.history[0]?.logisticsCost).toBe(dailyCost);
+    expect(parsed.state.history[0]?.eventCost).toBe(0);
+    expect(parsed.state.history[0]?.supplyChainEvent).toBeNull();
+    expect(parsed.state.extraBranches).toEqual([]);
+    expect(parsed.state.supplierContractId).toBeNull();
+    expect(parsed.state.hqWarehouse).toHaveLength(INGREDIENTS.length);
+    expect(parsed.state.hqAutoManage).toBe(false);
+    expect(parsed.state.lastSupplyChainEvent).toBeNull();
+    const savedAgain = parseSave(serializeSave(parsed.state));
+    expect(savedAgain.ok).toBe(true);
+  });
+
+  it("keeps existing chain totals and explicit historical fields during migration", () => {
+    const ran = runBusinessDay(createInitialState("restaurant"));
+    const report = ran.history[0];
+    if (!report) throw new Error("missing report");
+    const explicitEvent = {
+      id: "delay-5",
+      day: 5,
+      title: "공급망 지연",
+      detail: "납품이 늦어졌어요.",
+      mitigated: false,
+      cost: 300,
+    };
+    const legacyState = {
+      ...ran,
+      companyTotals: undefined,
+      history: [{ ...report, hqDiscountSaved: 12.34, logisticsCost: 5.6, eventCost: 300, supplyChainEvent: explicitEvent }],
+    };
+    const parsed = parseSave(
+      JSON.stringify({ version: 5, savedAt: "2026-12-19T01:00:00.000Z", state: legacyState }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.state.companyTotals?.hqDiscountSaved).toBe(12.34);
+      expect(parsed.state.companyTotals?.logisticsCost).toBe(5.6);
+      expect(parsed.state.companyTotals?.eventCost).toBe(300);
+      expect(parsed.state.history[0]?.supplyChainEvent).toEqual(explicitEvent);
+    }
+    const keptTotals = {
+      ...ran,
+      companyTotals: {
+        totalRevenue: 111,
+        totalNetProfit: 22,
+        totalIngredientCost: 33,
+        totalExpiredCost: 4,
+        hqDiscountSaved: 5,
+        logisticsCost: 6,
+        eventCost: 7,
+      },
+    };
+    const kept = parseSave(
+      JSON.stringify({ version: 5, savedAt: "2026-12-19T01:00:00.000Z", state: keptTotals }),
+    );
+    expect(kept.ok).toBe(true);
+    if (kept.ok) expect(kept.state.companyTotals).toEqual(keptTotals.companyTotals);
+  });
+
+  it("rejects invalid new chain fields and report fields", () => {
+    const state = runBusinessDay(createInitialState("restaurant"));
+    const report = state.history[0];
+    const branch = createInitialState("restaurant");
+    if (!report) throw new Error("missing report");
+    const invalidStates: unknown[] = [
+      { ...state, extraBranches: "broken" },
+      { ...state, extraBranches: [branch, branch, branch] },
+      { ...state, extraBranches: [branch], secondBranch: null },
+      { ...state, supplierContractId: "unknown-supplier" },
+      { ...state, hqWarehouse: [{ id: "rice", quantity: 1 }] },
+      { ...state, hqWarehouse: state.hqWarehouse?.map((item, index) => (index === 0 ? { ...item, quantity: -1 } : item)) },
+      { ...state, hqWarehouse: state.hqWarehouse?.map((item, index) => (index === 1 ? { ...item, id: "rice" } : item)) },
+      { ...state, hqAutoManage: "yes" },
+      { ...state, companyTotals: { ...state.companyTotals, totalIngredientCost: -1 } },
+      { ...state, companyTotals: { ...state.companyTotals, logisticsCost: "50" } },
+      { ...state, lastSupplyChainEvent: { id: "broken" } },
+      { ...state, history: [{ ...report, hqDiscountSaved: -1 }] },
+      { ...state, history: [{ ...report, logisticsCost: "50" }] },
+      { ...state, history: [{ ...report, supplyChainEvent: { id: "broken" } }] },
+    ];
+    for (const stateValue of invalidStates) {
+      expect(
+        parseSave(
+          JSON.stringify({ version: SAVE_VERSION, savedAt: "2026-12-19T01:00:00.000Z", state: stateValue }),
+        ),
+      ).toMatchObject({ ok: false, reason: "invalid" });
+    }
+    const storage = new MemoryStorage();
+    expect(writeSave(storage, { ...state, hqAutoManage: "yes" as unknown as boolean })).toMatchObject({
+      ok: false,
+    });
   });
 
   it("reports saves made by a newer version separately", () => {
