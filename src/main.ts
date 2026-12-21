@@ -42,6 +42,7 @@ import {
   getDailyChecklist,
   getDistrict,
   getExpansionAccess,
+  getExpansionOnboarding,
   getFinancialHealth,
   getFranchiseDailyRevenue,
   getEffectiveMenuPrice,
@@ -1158,6 +1159,7 @@ function renderAcquisitionPanel(): string {
     ? "자회사는 매일 수익을 내고, 물류 단계와 평판이 높을수록 수익이 늘어요."
     : "기업 인수는 본사를 설립한 뒤 시작할 수 있어요.";
   return `
+    ${renderOnboardingGuide("acquisition")}
     <div class="hq-summary">
       <div><small>자회사</small><strong>${acquisition.subsidiaries.length}곳</strong></div>
       <div><small>누적 인수 금액</small><strong>${money(acquisition.totalInvested)}</strong></div>
@@ -1202,6 +1204,7 @@ function renderRegionPanel(): string {
     ? "거시 지표는 공급 단가·이자·인건비에 반영되고, 진출 시장은 매일 수익을 내요."
     : "본사를 설립하면 진출할 수 있어요. 물가·금리·실업률은 비용에 반영돼요.";
   return `
+    ${renderOnboardingGuide("region")}
     <div class="hq-summary">
       <div><small>경기 국면</small><strong>${phaseLabels[macro.phase]}</strong></div>
       <div><small>GDP 성장률</small><strong>${macro.gdpGrowth.toFixed(1)}%</strong></div>
@@ -1230,6 +1233,7 @@ function renderFranchisePanel(): string {
   const franchise = state.franchise;
   if (!franchise.established) {
     return `
+      ${renderOnboardingGuide("franchise")}
       <div class="hq-card">
         <p class="hint">프랜차이즈 설립비 ${money(FRANCHISE_POLICY.openingCost)} · 열면 매일 로열티를 받아요.</p>
         <button class="buy-button" data-establish-franchise ${state.headquarters.established ? "" : "disabled"} title="${state.headquarters.established ? "" : "본사를 먼저 설립해야 해요."}">프랜차이즈 설립 · ${money(FRANCHISE_POLICY.openingCost)}</button>
@@ -1255,6 +1259,7 @@ function renderFranchisePanel(): string {
     })
     .join("");
   return `
+    ${renderOnboardingGuide("franchise")}
     <div class="hq-summary">
       <div><small>로열티 비율</small><strong>${ratePercent}%</strong></div>
       <div><small>가맹점</small><strong>${franchise.franchisees.length} / ${FRANCHISE_POLICY.maxFranchisees}곳</strong></div>
@@ -1287,6 +1292,7 @@ function renderFranchisePanel(): string {
 function renderHqPanel(): string {
   if (!state.headquarters.established) {
     return `
+      ${renderOnboardingGuide("hq")}
       <div class="hq-card">
         <p class="hint">본사 설립비 ${money(HEADQUARTERS_POLICY.openingCost)} · 2호점을 열면 세울 수 있어요.</p>
         <button class="buy-button" data-establish-hq ${state.secondBranch ? "" : "disabled"} title="${state.secondBranch ? "" : "2호점을 먼저 열어야 해요."}">본사 설립 · ${money(HEADQUARTERS_POLICY.openingCost)}</button>
@@ -1338,6 +1344,7 @@ function renderHqPanel(): string {
         .join(" · ")
     : "";
   return `
+    ${renderOnboardingGuide("hq")}
     <div class="hq-summary">
       <div><small>오늘 절감</small><strong>${money(latest?.hqDiscountSaved ?? 0)}</strong></div>
       <div><small>누적 절감</small><strong>${money(totals.hqDiscountSaved)}</strong></div>
@@ -1814,6 +1821,25 @@ function syncExpansionPanels(): void {
     }
     body.hidden = !open;
   }
+}
+
+function renderOnboardingGuide(feature: "hq" | "franchise" | "acquisition" | "region"): string {
+  const guide = getExpansionOnboarding(state, feature);
+  if (!guide.unlocked) {
+    return `
+      <div class="hq-card onboarding-guide locked">
+        <strong>잠금 해제 조건</strong>
+        <p class="hint">${escapeHtml(guide.unlockCondition)}</p>
+      </div>
+    `;
+  }
+  const steps = guide.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("");
+  return `
+    <div class="hq-card onboarding-guide">
+      <strong>시작 가이드</strong>
+      <ol class="onboarding-steps">${steps}</ol>
+    </div>
+  `;
 }
 
 function runBusinessDayFromUi(): void {

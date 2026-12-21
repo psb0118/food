@@ -4223,6 +4223,111 @@ export function getExpansionAccess(state: BusinessState): Record<ExpansionFeatur
   };
 }
 
+export interface ExpansionOnboarding {
+  feature: ExpansionFeatureId;
+  unlocked: boolean;
+  unlockCondition: string;
+  steps: string[];
+}
+
+export function getExpansionOnboarding(
+  state: BusinessState,
+  feature: ExpansionFeatureId,
+): ExpansionOnboarding {
+  const access = getExpansionAccess(state);
+  const unlocked = access[feature].unlocked;
+  const unlockCondition = access[feature].requirement;
+  if (!unlocked) {
+    return { feature, unlocked, unlockCondition, steps: [] };
+  }
+  switch (feature) {
+    case "branch":
+      return {
+        feature,
+        unlocked,
+        unlockCondition,
+        steps: [
+          "고객 리뷰 8개를 모아 2호점 개설 조건을 채워요.",
+          "새 상권을 고르고 개설비를 내면 2호점이 열려요.",
+          "2호점이 열리면 본사 설립으로 이어져요.",
+        ],
+      };
+    case "hq": {
+      const hasLogistics = getLogisticsLevel(state).level > 1;
+      const hasWarehouse = (state.warehouseSupplierOrders ?? []).length > 0;
+      return {
+        feature,
+        unlocked,
+        unlockCondition,
+        steps: [
+          "본사를 설립한 뒤 물류 단계를 올려 창고 한도를 늘려요.",
+          "공동 구매로 식재료 단가를 낮추고 창고에 비축해요.",
+          hasLogistics
+            ? "물류 단계가 올라 매장 간 자동 이동이 시작됐어요."
+            : "물류 2단계부터 매장 간 자동 이동이 시작돼요.",
+          hasWarehouse ? "창고에 비축된 재료가 있어요." : "먼저 창고에 재료를 비축해 보세요.",
+        ],
+      };
+    }
+    case "franchise": {
+      const hasFranchisee = state.franchise.franchisees.length > 0;
+      return {
+        feature,
+        unlocked,
+        unlockCondition,
+        steps: [
+          "프랜차이즈를 설립한 뒤 로열티 비율을 정해요.",
+          "상권을 고르고 가맹점을 모집해 가맹비를 받아요.",
+          hasFranchisee
+            ? "가맹점이 있어 매일 로열티가 들어와요."
+            : "첫 가맹점을 모집해 로열티 수익을 시작해 보세요.",
+          "만족도가 낮으면 계약이 끝날 수 있어요.",
+        ],
+      };
+    }
+    case "acquisition": {
+      const hasSubsidiary = state.acquisition.subsidiaries.length > 0;
+      return {
+        feature,
+        unlocked,
+        unlockCondition,
+        steps: [
+          "기업 인수 목록에서 살 회사를 고르고 평판 조건을 확인해요.",
+          "인수하면 자회사가 매일 수익을 내요.",
+          hasSubsidiary
+            ? "자회사가 있어 추가 수익이 들어와요."
+            : "첫 자회사를 인수해 포트폴리오를 넓혀 보세요.",
+          "물류 단계와 평판이 높을수록 수익이 늘어요.",
+        ],
+      };
+    }
+    case "region": {
+      const enteredCount = state.marketExpansion.regions.filter((item) => item.entered).length;
+      return {
+        feature,
+        unlocked,
+        unlockCondition,
+        steps: [
+          "진출할 시장을 고르고 진출비와 필요 평판을 확인해요.",
+          "진출하면 매일 지역 수익이 들어와요.",
+          enteredCount > 0
+            ? `${enteredCount}곳에 진출했어요. 거시 지표가 비용에 반영돼요.`
+            : "첫 시장에 진출해 글로벌 수익을 시작해 보세요.",
+          "물가·금리·실업률은 공급 단가·이자·인건비에 영향을 줘요.",
+        ],
+      };
+    }
+    default:
+      return { feature, unlocked, unlockCondition, steps: [] };
+  }
+}
+
+export function getChainOnboardingGuides(state: BusinessState): ExpansionOnboarding[] {
+  return (Object.keys(getExpansionAccess(state)) as ExpansionFeatureId[]).map((feature) =>
+    getExpansionOnboarding(state, feature),
+  );
+}
+
 export function isAutoManageActive(state: BusinessState): boolean {
   return state.manager !== null && state.autoManage;
 }

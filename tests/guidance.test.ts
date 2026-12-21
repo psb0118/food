@@ -11,6 +11,7 @@ import {
   getDailyChecklist,
   getEstimatedDailyFixedCost,
   getExpansionAccess,
+  getExpansionOnboarding,
   getFinancialHealth,
   getGoalProgress,
   getRecommendedOrders,
@@ -539,5 +540,63 @@ describe("repeat click reduction", () => {
       expect(plenty?.reorderPoint ?? 0).toBeGreaterThanOrEqual(cheap?.reorderPoint ?? 0);
     }
     expect(applyAutoOrderPreset(initial, "unknown" as never).applied).toBe(false);
+  });
+});
+
+describe("expansion onboarding guides", () => {
+  it("shows unlock conditions while features are locked", () => {
+    const state = createInitialState("restaurant");
+    for (const feature of ["hq", "franchise", "acquisition", "region"] as const) {
+      const guide = getExpansionOnboarding(state, feature);
+      expect(guide.unlocked).toBe(false);
+      expect(guide.steps).toHaveLength(0);
+      expect(guide.unlockCondition.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("shows first steps once a feature is unlocked", () => {
+    const base = createInitialState("restaurant");
+    const state: BusinessState = {
+      ...base,
+      secondBranch: createInitialState("restaurant"),
+      headquarters: { established: true, logisticsLevel: 1 },
+    };
+    const hqGuide = getExpansionOnboarding(state, "hq");
+    expect(hqGuide.unlocked).toBe(true);
+    expect(hqGuide.steps.length).toBeGreaterThan(0);
+    expect(hqGuide.steps.join(" ")).toContain("물류");
+
+    const franchiseGuide = getExpansionOnboarding(state, "franchise");
+    expect(franchiseGuide.unlocked).toBe(true);
+    expect(franchiseGuide.steps.length).toBeGreaterThan(0);
+
+    const acquisitionGuide = getExpansionOnboarding(state, "acquisition");
+    expect(acquisitionGuide.unlocked).toBe(true);
+    expect(acquisitionGuide.steps.length).toBeGreaterThan(0);
+
+    const regionGuide = getExpansionOnboarding(state, "region");
+    expect(regionGuide.unlocked).toBe(true);
+    expect(regionGuide.steps.length).toBeGreaterThan(0);
+  });
+
+  it("reflects progress in onboarding steps", () => {
+    const base = createInitialState("restaurant");
+    const state: BusinessState = {
+      ...base,
+      secondBranch: createInitialState("restaurant"),
+      headquarters: { established: true, logisticsLevel: 2 },
+      franchise: { ...base.franchise, established: true, franchisees: [] },
+      acquisition: { ...base.acquisition, subsidiaries: [] },
+      marketExpansion: {
+        ...base.marketExpansion,
+        regions: base.marketExpansion.regions.map((region, index) =>
+          index === 0 ? { ...region, entered: true, enteredOn: 5 } : region,
+        ),
+      },
+    };
+    const franchiseGuide = getExpansionOnboarding(state, "franchise");
+    expect(franchiseGuide.steps.join(" ")).toContain("첫 가맹점");
+    const regionGuide = getExpansionOnboarding(state, "region");
+    expect(regionGuide.steps.join(" ")).toContain("1곳에 진출");
   });
 });
