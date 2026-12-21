@@ -2181,7 +2181,7 @@ export function createInitialState(businessType: BusinessTypeId = "restaurant"):
     autoOrderRules: INGREDIENTS.map((item) => ({
       ingredientId: item.id,
       enabled: false,
-      reorderPoint: Math.min(item.capacity, Math.max(10, Math.round((item.capacity * 0.15) / 5) * 5)),
+      reorderPoint: Math.min(item.capacity, Math.max(20, Math.round((item.capacity * 0.75) / 5) * 5)),
       orderQuantity: ECONOMY.purchaseBatch,
     })),
     menus: module.products.map((product) => ({ ...product, recipe: product.recipe.map((part) => ({ ...part })) })),

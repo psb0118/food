@@ -1574,7 +1574,17 @@ describe("second store and branch profit and loss", () => {
 
   it("includes second store operating cash flow in net cash flow", () => {
     const initial = createInitialState();
-    const opened = openSecondBranch(initial, "station").state;
+    const openedRaw = openSecondBranch(initial, "station").state;
+    const opened = {
+      ...openedRaw,
+      autoOrderRules: openedRaw.autoOrderRules.map((rule) => ({ ...rule, enabled: false })),
+      secondBranch: openedRaw.secondBranch
+        ? {
+            ...openedRaw.secondBranch,
+            autoOrderRules: openedRaw.secondBranch.autoOrderRules.map((rule) => ({ ...rule, enabled: false })),
+          }
+        : null,
+    };
     const beforeCash = opened.cash;
     const next = runBusinessDay(opened);
     const report = next.history[0];
