@@ -9,12 +9,15 @@ import {
 } from "../src/simulation";
 import {
   SAVE_BACKUP_KEY,
+  SAVE_BACKUP_LIMIT,
   SAVE_SLOT_IDS,
   SAVE_STORAGE_KEY,
   SAVE_VERSION,
+  backupRawSave,
   clearSave,
   clearSlotSave,
   getSlotStorageKey,
+  listBackupSaves,
   loadBackupSave,
   loadSave,
   loadSlotSave,
@@ -684,7 +687,9 @@ describe("save data", () => {
     storage.setItem(SAVE_STORAGE_KEY, legacyRaw);
     const loaded = loadSave(storage);
     expect(loaded.ok).toBe(true);
-    expect(storage.getItem(SAVE_BACKUP_KEY)).toBe(legacyRaw);
+    const initialBackups = listBackupSaves(storage);
+    expect(initialBackups).toHaveLength(1);
+    expect(initialBackups[0]).toMatchObject({ raw: legacyRaw, reason: "업데이트 전 자동 백업" });
     const backup = loadBackupSave(storage);
     expect(backup.ok).toBe(true);
     if (backup.ok) expect(backup.state).toEqual(state);
@@ -693,7 +698,8 @@ describe("save data", () => {
     expect(writeSave(storage, newerState, "2026-12-19T06:00:00.000Z").ok).toBe(true);
     const loadedNewer = loadSave(storage);
     expect(loadedNewer.ok).toBe(true);
-    expect(storage.getItem(SAVE_BACKUP_KEY)).toBe(legacyRaw);
+    expect(listBackupSaves(storage)).toHaveLength(1);
+    expect(listBackupSaves(storage)[0]?.raw).toBe(legacyRaw);
 
     const slotLegacyRaw = JSON.stringify({
       ...legacyEnvelope,
@@ -703,13 +709,100 @@ describe("save data", () => {
     storage.setItem(getSlotStorageKey(2), slotLegacyRaw);
     const slotLoaded = loadSlotSave(storage, 2);
     expect(slotLoaded.ok).toBe(true);
-    expect(storage.getItem(SAVE_BACKUP_KEY)).toBe(slotLegacyRaw);
+    const slotBackups = listBackupSaves(storage);
+    expect(slotBackups).toHaveLength(2);
+    expect(slotBackups[0]?.raw).toBe(slotLegacyRaw);
     expect(loadBackupSave(storage).ok).toBe(true);
 
     const brokenStorage = new MemoryStorage();
     brokenStorage.setItem(SAVE_STORAGE_KEY, "{broken");
     expect(loadSave(brokenStorage)).toMatchObject({ ok: false, reason: "invalid" });
     expect(brokenStorage.getItem(SAVE_BACKUP_KEY)).toBeNull();
+    expect(listBackupSaves(brokenStorage)).toHaveLength(0);
+  });
+
+  it("keeps the three most recent backups with date, reason, and preview by id", () => {
+    const storage = new MemoryStorage();
+    const makeRaw = (type: "restaurant" | "cafe", savedAt: string, cash: number): string =>
+      serializeSave({ ...runBusinessDay(createInitialState(type)), cash }, savedAt);
+    const rawA = makeRaw("restaurant", "2026-12-19T01:00:00.000Z", 1000);
+    const rawB = makeRaw("cafe", "2026-12-19T02:00:00.000Z", 2000);
+    const rawC = makeRaw("restaurant", "2026-12-19T03:00:00.000Z", 3000);
+    const rawD = makeRaw("cafe", "2026-12-19T04:00:00.000Z", 4000);
+    expect(SAVE_BACKUP_LIMIT).toBe(3);
+    expect(
+      backupRawSave(storage, rawA, { reason: "업데이트 전 자동 백업", backedUpAt: "2026-12-19T05:00:00.000Z" }),
+    ).toBe(true);
+    expect(
+      backupRawSave(storage, rawB, { reason: "구버전 세이브 가져오기", backedUpAt: "2026-12-19T06:00:00.000Z" }),
+    ).toBe(true);
+    expect(
+      backupRawSave(storage, rawC, { reason: "업데이트 전 자동 백업", backedUpAt: "2026-12-19T07:00:00.000Z" }),
+    ).toBe(true);
+    expect(
+      backupRawSave(storage, rawD, { reason: "세이브 가져오기", backedUpAt: "2026-12-19T08:00:00.000Z" }),
+    ).toBe(true);
+
+    const list = listBackupSaves(storage);
+    expect(list).toHaveLength(3);
+    expect(list.map((entry) => entry.reason)).toEqual([
+      "세이브 가져오기",
+      "업데이트 전 자동 백업",
+      "구버전 세이브 가져오기",
+    ]);
+    expect(list.map((entry) => entry.backedUpAt)).toEqual([
+      "2026-12-19T08:00:00.000Z",
+      "2026-12-19T07:00:00.000Z",
+      "2026-12-19T06:00:00.000Z",
+    ]);
+    expect(list[0]?.savedAt).toBe("2026-12-19T04:00:00.000Z");
+    expect(list.every((entry) => entry.raw !== rawA)).toBe(true);
+    const preview = loadBackupSave(storage, list[1]?.id);
+    expect(preview.ok).toBe(true);
+    if (preview.ok) expect(preview.state.cash).toBe(3000);
+    expect(loadBackupSave(storage, "missing")).toMatchObject({ ok: false, reason: "empty" });
+
+    expect(
+      backupRawSave(storage, rawC, { reason: "다시 백업", backedUpAt: "2026-12-19T09:00:00.000Z" }),
+    ).toBe(true);
+    const refreshed = listBackupSaves(storage);
+    expect(refreshed).toHaveLength(3);
+    expect(refreshed[0]?.raw).toBe(rawC);
+    expect(refreshed[0]?.reason).toBe("다시 백업");
+    expect(refreshed.filter((entry) => entry.raw === rawC)).toHaveLength(1);
+  });
+
+  it("reads a legacy single backup and keeps it when adding history", () => {
+    const storage = new MemoryStorage();
+    const makeRaw = (type: "restaurant" | "cafe", savedAt: string, cash: number): string =>
+      serializeSave({ ...runBusinessDay(createInitialState(type)), cash }, savedAt);
+    const legacyRaw = makeRaw("restaurant", "2026-12-18T01:00:00.000Z", 1234);
+    storage.setItem(SAVE_BACKUP_KEY, legacyRaw);
+    const initial = listBackupSaves(storage);
+    expect(initial).toHaveLength(1);
+    expect(initial[0]).toMatchObject({
+      reason: "업데이트 전 자동 백업",
+      savedAt: "2026-12-18T01:00:00.000Z",
+      backedUpAt: "2026-12-18T01:00:00.000Z",
+      raw: legacyRaw,
+    });
+    expect(loadBackupSave(storage, initial[0]?.id)).toMatchObject({
+      ok: true,
+      savedAt: "2026-12-18T01:00:00.000Z",
+    });
+
+    const newerRaw = makeRaw("cafe", "2026-12-19T01:00:00.000Z", 2345);
+    expect(
+      backupRawSave(storage, newerRaw, {
+        reason: "구버전 세이브 가져오기",
+        backedUpAt: "2026-12-19T02:00:00.000Z",
+      }),
+    ).toBe(true);
+    const list = listBackupSaves(storage);
+    expect(list).toHaveLength(2);
+    expect(list[0]?.raw).toBe(newerRaw);
+    expect(list[1]?.raw).toBe(legacyRaw);
+    expect(list[1]?.reason).toBe("업데이트 전 자동 백업");
   });
 
   it("handles storage read and write failures safely", () => {

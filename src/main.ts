@@ -152,11 +152,13 @@ import {
   type ConfirmationCopy,
 } from "./feedback";
 import {
+  SAVE_BACKUP_LIMIT,
   SAVE_SLOT_IDS,
   backupLegacyRaw,
   clearSave,
   clearSlotSave,
   getSlotStorageKey,
+  listBackupSaves,
   loadBackupSave,
   loadSave,
   loadSlotSave,
@@ -164,6 +166,7 @@ import {
   saveToSlot,
   serializeSave,
   writeSave,
+  type SaveBackupEntry,
   type SaveLoadResult,
   type SaveSlotId,
 } from "./save";
@@ -2101,6 +2104,7 @@ function persistState(): void {
 
 let saveDialogNotice = "";
 let saveDialogNoticeError = false;
+let previewBackupId: string | null = null;
 
 function isSaveSlotId(value: number): value is SaveSlotId {
   return (SAVE_SLOT_IDS as readonly number[]).includes(value);
@@ -2138,12 +2142,37 @@ function readSlotSaveInfo(slot: SaveSlotId): SaveLoadResult {
   }
 }
 
-function readBackupInfo(): SaveLoadResult {
+interface BackupEntryView {
+  entry: SaveBackupEntry;
+  result: SaveLoadResult;
+}
+
+function readBackupEntries(): BackupEntryView[] {
   const storage = getSaveStorage();
-  if (!storage) {
-    return { ok: false, reason: "unreadable", message: "브라우저 저장소를 사용할 수 없어요." };
+  if (!storage) return [];
+  return listBackupSaves(storage).map((entry) => ({ entry, result: parseSave(entry.raw) }));
+}
+
+function renderBackupPreview(result: SaveLoadResult): string {
+  if (!result.ok) {
+    return `<p class="save-backup-error">${escapeHtml(result.message)}</p>`;
   }
-  return loadBackupSave(storage);
+  const item = result.state;
+  const type = getBusinessType(item.businessType);
+  const storeCount = 1 + (item.secondBranch ? 1 : 0) + (item.extraBranches?.length ?? 0);
+  const rows: Array<[string, string]> = [
+    ["업종", type.name],
+    ["상호", item.businessName],
+    ["진행", `제 ${item.day}일`],
+    ["현금", money(item.cash)],
+    ["명성", item.reputation.toFixed(1)],
+    ["직원", `${item.employees.length}명`],
+    ["메뉴", `${item.menus.length}개`],
+    ["점포", `${storeCount}곳`],
+  ];
+  return rows
+    .map(([label, value]) => `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`)
+    .join("");
 }
 
 function renderSaveDialog(): void {
@@ -2167,17 +2196,35 @@ function renderSaveDialog(): void {
       </article>
     `;
   }).join("");
-  const backup = readBackupInfo();
-  const backupCard = backup.ok
-    ? `
-      <div class="branch-top"><strong>업데이트 전 자동 백업</strong><span>복원 가능</span></div>
-      <small>${escapeHtml(describeSaveResult(backup))} · ${escapeHtml(formatSaveDateTime(backup.savedAt))}</small>
-      <div class="save-actions-row"><button type="button" class="buy-button" data-restore-backup>백업 복원</button></div>
-    `
-    : `
-      <div class="branch-top"><strong>업데이트 전 자동 백업</strong><span>백업 없음</span></div>
-      <small>구버전 세이브를 불러오면 업데이트 전 원본을 자동으로 보관해요.</small>
-    `;
+  const backups = readBackupEntries();
+  const backupCards = backups
+    .map(({ entry, result }) => {
+      const previewOpen = previewBackupId === entry.id;
+      const backupDate = formatSaveDateTime(entry.backedUpAt || entry.savedAt);
+      const savedDate = formatSaveDateTime(entry.savedAt);
+      const id = escapeHtml(entry.id);
+      return `
+        <article class="save-slot save-backup">
+          <div class="branch-top"><strong>${escapeHtml(entry.reason)}</strong><span>${escapeHtml(backupDate || "날짜 없음")}</span></div>
+          <small>${escapeHtml(describeSaveResult(result))}</small>
+          ${savedDate ? `<small class="save-backup-meta">저장 시각 ${escapeHtml(savedDate)}</small>` : ""}
+          ${previewOpen ? `<div class="save-backup-preview" data-backup-preview="${id}"><strong>복원할 내용</strong>${renderBackupPreview(result)}</div>` : ""}
+          <div class="save-slot-actions">
+            <button type="button" class="buy-button" data-preview-backup="${id}" aria-expanded="${previewOpen}">${previewOpen ? "미리보기 닫기" : "내용 미리보기"}</button>
+            <button type="button" class="buy-button" data-restore-backup="${id}">백업 복원</button>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+  const backupCard = `
+    <div class="branch-top"><strong>자동 백업</strong><span>최근 ${SAVE_BACKUP_LIMIT}개 중 ${backups.length}개 보관</span></div>
+    ${
+      backups.length > 0
+        ? `<div class="save-backup-list">${backupCards}</div>`
+        : `<small>구버전 세이브를 불러오거나 가져오면 업데이트 전 원본을 자동으로 보관해요.</small>`
+    }
+  `;
   const notice = saveDialogNotice || "세이브는 이 브라우저에 저장돼요. JSON 파일로 내보내 다른 기기에서도 불러올 수 있어요.";
   body.innerHTML = `
     <div id="saveDialogNotice" class="save-dialog-notice${saveDialogNoticeError ? " error" : ""}" role="status">${escapeHtml(notice)}</div>
@@ -2206,6 +2253,7 @@ function updateSaveDialogNotice(message: string, isError = false): void {
 function openSaveDialog(): void {
   saveDialogNotice = "";
   saveDialogNoticeError = false;
+  previewBackupId = null;
   renderSaveDialog();
   const dialog = $<HTMLDialogElement>("#saveDialog");
   if (!dialog.open) dialog.showModal();
@@ -2316,22 +2364,27 @@ async function handleSlotDelete(slot: SaveSlotId): Promise<void> {
   renderSaveDialog();
 }
 
-async function handleBackupRestore(): Promise<void> {
+async function handleBackupRestore(backupId?: string): Promise<void> {
   const storage = getSaveStorage();
   if (!storage) {
     updateSaveDialogNotice("브라우저 저장소를 사용할 수 없어요.", true);
     return;
   }
-  const result = loadBackupSave(storage);
+  const backups = listBackupSaves(storage);
+  const entry = backupId ? backups.find((item) => item.id === backupId) : backups[0];
+  const result = loadBackupSave(storage, backupId);
   if (!result.ok) {
     updateSaveDialogNotice(result.reason === "empty" ? "복원할 백업이 없어요." : result.message, true);
     return;
   }
-  const confirmed = !gameStarted || (await confirmReplaceSave("업데이트 전 백업을 복원할까요?", "복원"));
+  const title = entry
+    ? `자동 백업(${formatSaveDateTime(entry.backedUpAt || entry.savedAt) || "날짜 없음"}, ${entry.reason})을 복원할까요?`
+    : "자동 백업을 복원할까요?";
+  const confirmed = !gameStarted || (await confirmReplaceSave(title, "복원"));
   if (!confirmed) return;
   closeSaveDialog();
   applyLoadedState(result.state);
-  showMessage("업데이트 전 백업을 복원했어요.");
+  showMessage("자동 백업을 복원했어요.");
 }
 
 async function handleImportFile(file: File): Promise<void> {
@@ -2350,7 +2403,7 @@ async function handleImportFile(file: File): Promise<void> {
   const confirmed = !gameStarted || (await confirmReplaceSave("세이브 파일을 가져올까요?", "가져오기"));
   if (!confirmed) return;
   const storage = getSaveStorage();
-  if (storage) backupLegacyRaw(storage, text);
+  if (storage) backupLegacyRaw(storage, text, "구버전 세이브 가져오기");
   closeSaveDialog();
   applyLoadedState(parsed.state);
   showMessage("세이브 파일을 가져왔어요.");
@@ -3164,8 +3217,16 @@ $("#saveDialogBody").addEventListener("click", (event) => {
     $<HTMLInputElement>("#saveImportInput").click();
     return;
   }
-  if (target.closest("[data-restore-backup]")) {
-    void handleBackupRestore();
+  const previewBackupButton = target.closest<HTMLButtonElement>("[data-preview-backup]");
+  if (previewBackupButton) {
+    const id = previewBackupButton.dataset.previewBackup ?? "";
+    previewBackupId = previewBackupId === id ? null : id;
+    renderSaveDialog();
+    return;
+  }
+  const restoreBackupButton = target.closest<HTMLButtonElement>("[data-restore-backup]");
+  if (restoreBackupButton) {
+    void handleBackupRestore(restoreBackupButton.dataset.restoreBackup || undefined);
   }
 });
 $("#saveImportInput").addEventListener("change", (event) => {

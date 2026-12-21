@@ -480,6 +480,50 @@ input[type="checkbox"]:disabled {
   padding: 8px 11px;
 }
 
+.save-backup-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.save-backup {
+  background: var(--surface);
+}
+
+.save-backup-meta {
+  color: var(--muted);
+}
+
+.save-backup-preview {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  font-size: 12px;
+}
+
+.save-backup-preview > strong {
+  font-size: 12px;
+}
+
+.save-backup-preview div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.save-backup-preview div span {
+  color: var(--muted);
+}
+
+.save-backup-error {
+  margin: 0;
+  color: var(--red);
+  font-weight: 700;
+}
+
 /* ---------- 기본 레이아웃 ---------- */
 .layout {
   width: min(1440px, 100%);

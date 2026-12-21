@@ -11,6 +11,9 @@ import {
 
 export const SAVE_STORAGE_KEY = "everworld-business-save";
 export const SAVE_BACKUP_KEY = "everworld-business-save-backup";
+export const SAVE_BACKUP_HISTORY_KEY = "everworld-business-save-backups";
+export const SAVE_BACKUP_LIMIT = 3;
+export const SAVE_BACKUP_DEFAULT_REASON = "업데이트 전 자동 백업";
 export const SAVE_SLOT_IDS = [1, 2, 3] as const;
 export type SaveSlotId = (typeof SAVE_SLOT_IDS)[number];
 export const SAVE_SLOT_PREFIX = "everworld-business-save-slot-";
@@ -37,6 +40,19 @@ export type SaveLoadResult =
 export type SaveWriteResult =
   | { ok: true; savedAt: string }
   | { ok: false; message: string };
+
+export interface SaveBackupEntry {
+  id: string;
+  backedUpAt: string;
+  savedAt: string;
+  reason: string;
+  raw: string;
+}
+
+export interface SaveBackupOptions {
+  reason?: string;
+  backedUpAt?: string;
+}
 
 function addCashRiskFields(state: unknown): unknown {
   if (!isRecord(state)) return state;
@@ -1029,19 +1045,93 @@ function getRawEnvelopeVersion(raw: string): number | null {
   }
 }
 
-export function backupRawSave(storage: SaveStorage, raw: string): boolean {
+let backupIdCounter = 0;
+
+function getRawEnvelopeSavedAt(raw: string): string {
   try {
-    storage.setItem(SAVE_BACKUP_KEY, raw);
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !isString(parsed.savedAt)) return "";
+    return Number.isNaN(new Date(parsed.savedAt).getTime()) ? "" : parsed.savedAt;
+  } catch {
+    return "";
+  }
+}
+
+function normalizeBackupEntries(value: unknown): SaveBackupEntry[] {
+  if (!Array.isArray(value)) return [];
+  const entries: SaveBackupEntry[] = [];
+  for (let index = 0; index < value.length && entries.length < SAVE_BACKUP_LIMIT; index += 1) {
+    const item = value[index];
+    if (!isRecord(item) || !isString(item.raw) || item.raw.trim() === "") continue;
+    const reason =
+      isString(item.reason) && item.reason.trim() !== "" ? item.reason : SAVE_BACKUP_DEFAULT_REASON;
+    const savedAt = isString(item.savedAt) ? item.savedAt : getRawEnvelopeSavedAt(item.raw);
+    const backedUpAt = isString(item.backedUpAt) ? item.backedUpAt : savedAt;
+    const id = isString(item.id) && item.id !== "" ? item.id : `backup-${index + 1}`;
+    entries.push({ id, backedUpAt, savedAt, reason, raw: item.raw });
+  }
+  return entries;
+}
+
+function readStoredBackups(storage: SaveStorage): SaveBackupEntry[] {
+  const historyRaw = storage.getItem(SAVE_BACKUP_HISTORY_KEY);
+  if (historyRaw !== null && historyRaw.trim() !== "") {
+    try {
+      const entries = normalizeBackupEntries(JSON.parse(historyRaw));
+      if (entries.length > 0) return entries;
+    } catch {
+      // Corrupt history falls back to the legacy single backup key.
+    }
+  }
+  const legacyRaw = storage.getItem(SAVE_BACKUP_KEY);
+  if (legacyRaw === null || legacyRaw.trim() === "") return [];
+  const savedAt = getRawEnvelopeSavedAt(legacyRaw);
+  return [{ id: "legacy", backedUpAt: savedAt, savedAt, reason: SAVE_BACKUP_DEFAULT_REASON, raw: legacyRaw }];
+}
+
+export function listBackupSaves(storage: SaveStorage): SaveBackupEntry[] {
+  try {
+    return readStoredBackups(storage);
+  } catch {
+    return [];
+  }
+}
+
+export function backupRawSave(storage: SaveStorage, raw: string, options: SaveBackupOptions = {}): boolean {
+  const reason = options.reason?.trim() || SAVE_BACKUP_DEFAULT_REASON;
+  const backedUpAt = options.backedUpAt ?? new Date().toISOString();
+  let existing: SaveBackupEntry[] = [];
+  try {
+    existing = readStoredBackups(storage);
+  } catch {
+    existing = [];
+  }
+  backupIdCounter += 1;
+  const entry: SaveBackupEntry = {
+    id: `backup-${Date.now().toString(36)}-${backupIdCounter}`,
+    backedUpAt,
+    savedAt: getRawEnvelopeSavedAt(raw),
+    reason,
+    raw,
+  };
+  const entries = [entry, ...existing.filter((item) => item.raw !== raw)].slice(0, SAVE_BACKUP_LIMIT);
+  try {
+    storage.setItem(SAVE_BACKUP_HISTORY_KEY, JSON.stringify(entries));
     return true;
   } catch {
     return false;
   }
 }
 
-export function backupLegacyRaw(storage: SaveStorage, raw: string): boolean {
+export function backupLegacyRaw(
+  storage: SaveStorage,
+  raw: string,
+  reason: string = SAVE_BACKUP_DEFAULT_REASON,
+  backedUpAt?: string,
+): boolean {
   const version = getRawEnvelopeVersion(raw);
   if (version === null || version >= SAVE_VERSION) return false;
-  return backupRawSave(storage, raw);
+  return backupRawSave(storage, raw, { reason, backedUpAt });
 }
 
 function loadSaveFromKey(storage: SaveStorage, key: string, backupLegacy: boolean): SaveLoadResult {
@@ -1090,8 +1180,21 @@ export function clearSlotSave(storage: SaveStorage, slot: SaveSlotId): boolean {
   }
 }
 
-export function loadBackupSave(storage: SaveStorage): SaveLoadResult {
-  return loadSaveFromKey(storage, SAVE_BACKUP_KEY, false);
+export function loadBackupSave(storage: SaveStorage, backupId?: string): SaveLoadResult {
+  let entries: SaveBackupEntry[];
+  try {
+    entries = readStoredBackups(storage);
+  } catch {
+    return { ok: false, reason: "unreadable", message: "브라우저 저장소를 읽을 수 없어요." };
+  }
+  if (entries.length === 0) {
+    return { ok: false, reason: "empty", message: "복원할 백업이 없어요." };
+  }
+  const entry = backupId ? entries.find((item) => item.id === backupId) : entries[0];
+  if (!entry) {
+    return { ok: false, reason: "empty", message: "복원할 백업을 찾을 수 없어요." };
+  }
+  return parseSave(entry.raw);
 }
 
 export function writeSave(
