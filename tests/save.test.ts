@@ -236,7 +236,7 @@ describe("save data", () => {
       }),
     );
 
-    expect(SAVE_VERSION).toBe(8);
+    expect(SAVE_VERSION).toBe(9);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.state.cashShortageDays).toBe(0);
@@ -491,6 +491,62 @@ describe("save data", () => {
         { orderThreshold: 100, transferPriority: "normal" },
       ]);
       expect(parsed.state.secondBranch?.chainTransferBudget).toBe(0);
+      expect(parseSave(serializeSave(parsed.state)).ok).toBe(true);
+    }
+  });
+
+  it("migrates version 8 saves by updating default auto-order reorder points", () => {
+    const opened = openSecondBranch(createInitialState("restaurant"), "station").state;
+    const oldReorder = (id: string) => {
+      const cap = INGREDIENTS.find((item) => item.id === id)!.capacity;
+      return Math.min(cap, Math.max(10, Math.round((cap * 0.15) / 5) * 5));
+    };
+    const newReorder = (id: string) => {
+      const cap = INGREDIENTS.find((item) => item.id === id)!.capacity;
+      return Math.min(cap, Math.max(20, Math.round((cap * 0.75) / 5) * 5));
+    };
+    const legacyState: Record<string, unknown> = {
+      ...opened,
+      autoOrderRules: opened.autoOrderRules.map((rule) => ({
+        ...rule,
+        reorderPoint: oldReorder(rule.ingredientId),
+      })),
+      secondBranch: opened.secondBranch
+        ? {
+            ...opened.secondBranch,
+            autoOrderRules: opened.secondBranch.autoOrderRules.map((rule) => ({
+              ...rule,
+              reorderPoint: oldReorder(rule.ingredientId),
+            })),
+          }
+        : null,
+    };
+
+    const parsed = parseSave(
+      JSON.stringify({ version: 8, savedAt: "2026-12-19T01:00:00.000Z", state: legacyState }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      for (const rule of parsed.state.autoOrderRules) {
+        expect(rule.reorderPoint).toBe(newReorder(rule.ingredientId));
+      }
+      for (const rule of parsed.state.secondBranch?.autoOrderRules ?? []) {
+        expect(rule.reorderPoint).toBe(newReorder(rule.ingredientId));
+      }
+      // customized values are preserved
+      const customized = {
+        ...legacyState,
+        autoOrderRules: (legacyState.autoOrderRules as Array<Record<string, unknown>>).map(
+          (rule, index) => (index === 0 ? { ...rule, reorderPoint: 999 } : rule),
+        ),
+      };
+      const parsedCustom = parseSave(
+        JSON.stringify({ version: 8, savedAt: "2026-12-19T01:00:00.000Z", state: customized }),
+      );
+      expect(parsedCustom.ok).toBe(true);
+      if (parsedCustom.ok) {
+        expect(parsedCustom.state.autoOrderRules[0].reorderPoint).toBe(999);
+      }
       expect(parseSave(serializeSave(parsed.state)).ok).toBe(true);
     }
   });

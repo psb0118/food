@@ -17,7 +17,7 @@ export const SAVE_BACKUP_DEFAULT_REASON = "업데이트 전 자동 백업";
 export const SAVE_SLOT_IDS = [1, 2, 3] as const;
 export type SaveSlotId = (typeof SAVE_SLOT_IDS)[number];
 export const SAVE_SLOT_PREFIX = "everworld-business-save-slot-";
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 
 export interface SaveEnvelope {
   version: number;
@@ -366,6 +366,43 @@ function normalizeChainStoreRules(value: unknown, count: number): unknown[] {
   });
 }
 
+function getIngredientCapacityForReorder(ingredientId: string): number {
+  const definition = INGREDIENTS.find((item) => item.id === ingredientId);
+  return definition ? definition.capacity : 0;
+}
+
+function oldDefaultReorderPoint(ingredientId: string): number {
+  const capacity = getIngredientCapacityForReorder(ingredientId);
+  return Math.min(capacity, Math.max(10, Math.round((capacity * 0.15) / 5) * 5));
+}
+
+function newDefaultReorderPoint(ingredientId: string): number {
+  const capacity = getIngredientCapacityForReorder(ingredientId);
+  return Math.min(capacity, Math.max(20, Math.round((capacity * 0.75) / 5) * 5));
+}
+
+function normalizeAutoOrderReorderRules(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  if (!Array.isArray(value.autoOrderRules)) return value;
+  const nextRules = value.autoOrderRules.map((rule) => {
+    if (!isRecord(rule)) return rule;
+    const ingredientId = typeof rule.ingredientId === "string" ? rule.ingredientId : "";
+    const reorderPoint = typeof rule.reorderPoint === "number" ? rule.reorderPoint : null;
+    if (reorderPoint === null || reorderPoint !== oldDefaultReorderPoint(ingredientId)) {
+      return rule;
+    }
+    return { ...rule, reorderPoint: newDefaultReorderPoint(ingredientId) };
+  });
+  const next: Record<string, unknown> = { ...value, autoOrderRules: nextRules };
+  if (isRecord(value.secondBranch)) {
+    next.secondBranch = normalizeAutoOrderReorderRules(value.secondBranch);
+  }
+  if (Array.isArray(value.extraBranches)) {
+    next.extraBranches = value.extraBranches.map((branch) => normalizeAutoOrderReorderRules(branch));
+  }
+  return next;
+}
+
 function addChainStoreRuleFields(value: unknown): unknown {
   if (!isRecord(value)) return value;
   const extraBranches = Array.isArray(value.extraBranches) ? value.extraBranches : [];
@@ -400,6 +437,7 @@ const SAVE_MIGRATIONS: Readonly<Record<number, SaveMigration>> = {
   }),
   6: (data) => ({ ...data, version: 7, state: addChainLogisticsFields(data.state) }),
   7: (data) => ({ ...data, version: 8, state: addChainStoreRuleFields(data.state) }),
+  8: (data) => ({ ...data, version: 9, state: normalizeAutoOrderReorderRules(data.state) }),
 };
 
 const businessTypeIds = new Set<string>(BUSINESS_TYPES.map((item) => item.id));
