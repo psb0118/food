@@ -82,3 +82,27 @@ describe("mart vertical slice distinct operations", () => {
     expect(report.kitchenLimited).toBe(false);
   });
 });
+
+describe("hotel vertical slice distinct operations", () => {
+  it("hotel has effectively unlimited kitchen capacity (no-cook service)", () => {
+    const h = createInitialState("hotel");
+    expect(getKitchenCapacity(h)).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("hotel rooms are the bottleneck (service capacity exceeds seats)", () => {
+    const h = createInitialState("hotel");
+    expect(getServiceCapacity(h)).toBeGreaterThan(getSeatCapacity(h));
+  });
+
+  it("hotel has no takeout throughput", () => {
+    const h = createInitialState("hotel");
+    expect(getEffectiveSeatCapacity(h)).toBe(getSeatCapacity(h));
+  });
+
+  it("hotel day report is not kitchen-limited", () => {
+    const h = createInitialState("hotel");
+    const next = runBusinessDay(h);
+    const report = next.history[0];
+    expect(report.kitchenLimited).toBe(false);
+  });
+});
