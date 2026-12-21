@@ -106,3 +106,27 @@ describe("hotel vertical slice distinct operations", () => {
     expect(report.kitchenLimited).toBe(false);
   });
 });
+
+describe("factory vertical slice distinct operations", () => {
+  it("factory has long production cook times", () => {
+    const f = createInitialState("factory");
+    expect(Math.max(...f.menus.map((m) => m.cookMinutes))).toBeGreaterThanOrEqual(15);
+  });
+
+  it("factory has few sales staff (service below kitchen)", () => {
+    const f = createInitialState("factory");
+    expect(getServiceCapacity(f)).toBeLessThan(getKitchenCapacity(f));
+  });
+
+  it("factory has no takeout throughput", () => {
+    const f = createInitialState("factory");
+    expect(getEffectiveSeatCapacity(f)).toBe(getSeatCapacity(f));
+  });
+
+  it("factory day report is produced (not errored)", () => {
+    const f = createInitialState("factory");
+    const next = runBusinessDay(f);
+    const report = next.history[0];
+    expect(report.customersServed).toBeGreaterThanOrEqual(0);
+  });
+});
