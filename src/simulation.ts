@@ -1390,7 +1390,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
     utilitiesMultiplier: 1.2,
     serviceCapacityMultiplier: 1.6,
     takeoutShare: 0.6,
-    kitchenCapacityMultiplier: 1.5,
+    kitchenCapacityMultiplier: 999,
     seatCapacityMultiplier: 1.45,
     prepLabel: "진열",
     productUnitLabel: "상품",
@@ -1422,7 +1422,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
         description: "간편 한 끼 · 도시락·김밥",
         price: 6.5,
         popularity: 1.25,
-        cookMinutes: 2,
+        cookMinutes: 0,
         recipe: [{ ingredientId: "rice", quantity: 1 }],
       },
       {
@@ -1431,7 +1431,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
         description: "빠른 음료 · 음료",
         price: 7,
         popularity: 1.15,
-        cookMinutes: 2,
+        cookMinutes: 0,
         recipe: [{ ingredientId: "pork", quantity: 1 }],
       },
       {
@@ -1440,7 +1440,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
         description: "필수 생활용품 · 생활용품과 간식",
         price: 8.5,
         popularity: 0.95,
-        cookMinutes: 2,
+        cookMinutes: 0,
         recipe: [
           { ingredientId: "tofu", quantity: 1 },
           { ingredientId: "vegetables", quantity: 1 },
@@ -2671,7 +2671,11 @@ function getExpiringSoonIngredients(state: BusinessState): Set<IngredientId> {
 }
 
 export function isMenuDiscounted(state: BusinessState, menu: MenuItem): boolean {
-  if (!state.discountExpiring && !isAutoManageActive(state)) return false;
+  const autoDiscount =
+    state.discountExpiring ||
+    isAutoManageActive(state) ||
+    state.businessType === "convenience";
+  if (!autoDiscount) return false;
   const expiringSoon = getExpiringSoonIngredients(state);
   return menu.recipe.some((part) => expiringSoon.has(part.ingredientId));
 }
