@@ -1465,8 +1465,8 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
     competitorPriceMultiplier: 0.65,
     utilitiesMultiplier: 1.3,
     takeoutShare: 0.3,
-    serviceCapacityMultiplier: 1.55,
-    kitchenCapacityMultiplier: 1.4,
+    serviceCapacityMultiplier: 2.2,
+    kitchenCapacityMultiplier: 999,
     seatCapacityMultiplier: 1.45,
     prepLabel: "진열",
     productUnitLabel: "품목",
@@ -1498,7 +1498,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
         description: "신선 식품 모음 · 신선 식품과 채소",
         price: 9.5,
         popularity: 1.2,
-        cookMinutes: 2,
+        cookMinutes: 0,
         recipe: [
           { ingredientId: "rice", quantity: 1 },
           { ingredientId: "vegetables", quantity: 1 },
@@ -1510,7 +1510,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
         description: "손님 인기 품목 · 정육과 채소",
         price: 11,
         popularity: 1.05,
-        cookMinutes: 2,
+        cookMinutes: 0,
         recipe: [
           { ingredientId: "pork", quantity: 1 },
           { ingredientId: "vegetables", quantity: 1 },
@@ -1522,7 +1522,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
         description: "생활 필수품 · 생활용품과 신선 식품",
         price: 8,
         popularity: 0.9,
-        cookMinutes: 2,
+        cookMinutes: 0,
         recipe: [
           { ingredientId: "tofu", quantity: 1 },
           { ingredientId: "rice", quantity: 1 },

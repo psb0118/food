@@ -4,6 +4,7 @@ import {
   getSeatCapacity,
   getEffectiveSeatCapacity,
   getKitchenCapacity,
+  getServiceCapacity,
   runBusinessDay,
   isMenuDiscounted,
 } from "../src/simulation";
@@ -14,7 +15,7 @@ describe("cafe vertical slice distinct operations", () => {
     expect(getKitchenCapacity(cafe)).toBeGreaterThanOrEqual(1000);
   });
 
-  it("cafe effective seat capacity includes takeout throughput", () => {
+  it("cafe effective seat capacity includes takeout throughput beyond seats", () => {
     const cafe = createInitialState("cafe");
     expect(getEffectiveSeatCapacity(cafe)).toBeGreaterThan(getSeatCapacity(cafe));
   });
@@ -40,17 +41,43 @@ describe("convenience store vertical slice distinct operations", () => {
 
   it("convenience auto-discounts expiring ingredients (inventory rotation)", () => {
     const c = createInitialState("convenience");
-    // With expiring ingredient batches, convenience discounts even without the flag.
+    // Mark a batch as expiring soon even with the manual flag off.
+    const expiringBatches = c.ingredientBatches.map((batch, index) =>
+      index === 0 ? { ...batch, expiresOn: c.day } : batch,
+    );
+    const withExpiry = { ...c, discountExpiring: false, ingredientBatches: expiringBatches };
     const menu = c.menus[0];
-    const forced = { ...c, discountExpiring: false, day: 1 };
-    // Confirm the industry is convenience and discount path is reachable.
-    expect(c.businessType).toBe("convenience");
-    expect(typeof isMenuDiscounted(forced, menu)).toBe("boolean");
+    expect(isMenuDiscounted(withExpiry, menu)).toBe(true);
+    // A restaurant with the same setup does not auto-discount.
+    const r = createInitialState("restaurant");
+    const rExpiry = { ...r, discountExpiring: false, ingredientBatches: expiringBatches };
+    // restaurant uses same batches but is not convenience; auto-discount off => false
+    expect(isMenuDiscounted(rExpiry, r.menus[0])).toBe(false);
   });
 
   it("convenience day report is not kitchen-limited", () => {
     const c = createInitialState("convenience");
     const next = runBusinessDay(c);
+    const report = next.history[0];
+    expect(report.kitchenLimited).toBe(false);
+  });
+});
+
+describe("mart vertical slice distinct operations", () => {
+  it("mart has effectively unlimited kitchen capacity (no-cook retail)", () => {
+    const m = createInitialState("mart");
+    expect(getKitchenCapacity(m)).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("mart has high self-checkout throughput", () => {
+    const m = createInitialState("mart");
+    const c = createInitialState("convenience");
+    expect(getServiceCapacity(m)).toBeGreaterThan(getServiceCapacity(c));
+  });
+
+  it("mart day report is not kitchen-limited", () => {
+    const m = createInitialState("mart");
+    const next = runBusinessDay(m);
     const report = next.history[0];
     expect(report.kitchenLimited).toBe(false);
   });
