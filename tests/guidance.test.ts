@@ -183,7 +183,7 @@ describe("cash shortage and closure risk", () => {
 describe("stage goals", () => {
   it("starts with the first goal and advances after the first day", () => {
     const initialGoals = getGoalProgress(createInitialState("restaurant"));
-    expect(initialGoals).toHaveLength(7);
+    expect(initialGoals).toHaveLength(13);
     expect(initialGoals[0]?.id).toBe("first-sale");
     expect(initialGoals[0]?.completed).toBe(false);
     expect(initialGoals[0]?.percent).toBe(0);
@@ -270,14 +270,41 @@ describe("stage goals", () => {
 
   it("marks all goals complete when the business reaches every milestone", () => {
     const base = createInitialState("restaurant");
+    const secondSubsidiary = {
+      id: "convenience-chain",
+      name: "올데이 편의점",
+      businessType: "convenience" as const,
+      acquiredOn: 19,
+      purchasePrice: 8_500,
+      lastProfit: 170,
+      totalProfit: 170,
+    };
+    const franchiseeStub = (id: string, name: string) => ({
+      id,
+      name,
+      districtId: "station" as const,
+      joinedOn: 10,
+      satisfaction: 80,
+      totalRoyalties: 50,
+      lastRoyalty: 5,
+    });
     const state: BusinessState = {
       ...base,
       day: 20,
-      totalRevenue: 5_000,
+      cash: 50_000,
+      reputation: 80,
+      totalRevenue: 100_000,
       brandReviewCount: 12,
       secondBranch: createInitialState("restaurant"),
       headquarters: { established: true, logisticsLevel: 0 },
-      franchise: { ...base.franchise, established: true },
+      franchise: {
+        ...base.franchise,
+        established: true,
+        franchisees: [
+          franchiseeStub("fr-1", "가맹 1호점"),
+          franchiseeStub("fr-2", "가맹 2호점"),
+        ],
+      },
       acquisition: {
         ...base.acquisition,
         subsidiaries: [
@@ -290,7 +317,14 @@ describe("stage goals", () => {
             lastProfit: 150,
             totalProfit: 150,
           },
+          secondSubsidiary,
         ],
+      },
+      marketExpansion: {
+        ...base.marketExpansion,
+        regions: base.marketExpansion.regions.map((region, index) =>
+          index < 2 ? { ...region, entered: true, enteredOn: 15 } : region,
+        ),
       },
     };
 

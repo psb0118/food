@@ -1608,7 +1608,7 @@ function renderGoalPanel(goals: GoalProgress[]): string {
     `
     : `
       <div class="goal-current all-done">
-        <div class="goal-current-top"><span class="goal-step">모든 목표 달성</span><strong>기업 확장 완료</strong></div>
+        <div class="goal-current-top"><span class="goal-step">모든 목표 달성</span><strong>기업 경영 완료</strong></div>
         <p class="hint">모든 목표를 달성했어요. 이제 마음껏 키워 보세요.</p>
       </div>
     `;
