@@ -67,6 +67,7 @@ export interface IndustryModuleDefinition {
   serviceCapacityMultiplier: number;
   kitchenCapacityMultiplier: number;
   seatCapacityMultiplier: number;
+  takeoutShare: number;
   prepLabel: string;
   productUnitLabel: string;
   productManagementLabel: string;
@@ -1266,6 +1267,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
     serviceCapacityMultiplier: 1,
     kitchenCapacityMultiplier: 1,
     seatCapacityMultiplier: 1,
+    takeoutShare: 0.0,
     prepLabel: "조리",
     productUnitLabel: "메뉴",
     productManagementLabel: "메뉴 관리",
@@ -1308,7 +1310,8 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
     competitorPriceMultiplier: 0.54,
     utilitiesMultiplier: 1.1,
     serviceCapacityMultiplier: 1.45,
-    kitchenCapacityMultiplier: 1.2,
+    kitchenCapacityMultiplier: 999,
+    takeoutShare: 0.5,
     seatCapacityMultiplier: 1.3,
     prepLabel: "준비",
     productUnitLabel: "품목",
@@ -1340,7 +1343,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
         description: "기본 커피 · 원두",
         price: 7,
         popularity: 1.3,
-        cookMinutes: 3,
+        cookMinutes: 0,
         recipe: [{ ingredientId: "rice", quantity: 1 }],
       },
       {
@@ -1349,7 +1352,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
         description: "부드러운 우유 · 원두와 우유",
         price: 9,
         popularity: 1.15,
-        cookMinutes: 4,
+        cookMinutes: 0,
         recipe: [
           { ingredientId: "rice", quantity: 1 },
           { ingredientId: "pork", quantity: 1 },
@@ -1361,7 +1364,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
         description: "달콤한 디저트 · 생지와 시럽",
         price: 8.5,
         popularity: 0.9,
-        cookMinutes: 2,
+        cookMinutes: 0,
         recipe: [
           { ingredientId: "tofu", quantity: 1 },
           { ingredientId: "vegetables", quantity: 1 },
@@ -1386,6 +1389,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
     competitorPriceMultiplier: 0.48,
     utilitiesMultiplier: 1.2,
     serviceCapacityMultiplier: 1.6,
+    takeoutShare: 0.6,
     kitchenCapacityMultiplier: 1.5,
     seatCapacityMultiplier: 1.45,
     prepLabel: "진열",
@@ -1460,6 +1464,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
     demandMultiplier: 1.7,
     competitorPriceMultiplier: 0.65,
     utilitiesMultiplier: 1.3,
+    takeoutShare: 0.3,
     serviceCapacityMultiplier: 1.55,
     kitchenCapacityMultiplier: 1.4,
     seatCapacityMultiplier: 1.45,
@@ -1540,6 +1545,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
     },
     demandMultiplier: 0.45,
     competitorPriceMultiplier: 2,
+    takeoutShare: 0.1,
     utilitiesMultiplier: 1.5,
     serviceCapacityMultiplier: 1,
     kitchenCapacityMultiplier: 1,
@@ -1623,6 +1629,7 @@ export const INDUSTRY_MODULES: Record<BusinessTypeId, IndustryModuleDefinition> 
       negative: ["납품이 늦어서 아쉬웠어요.", "품질이 기대에 못 미쳤어요."],
     },
     demandMultiplier: 0.5,
+    takeoutShare: 0.0,
     competitorPriceMultiplier: 2,
     utilitiesMultiplier: 1.6,
     serviceCapacityMultiplier: 1.2,
@@ -2922,6 +2929,13 @@ export function getSeatUpgrade(state: BusinessState): SeatUpgrade {
 export function getSeatCapacity(state: BusinessState): number {
   const base = getSeatUpgrade(state).seats * SEAT_POLICY.turnsPerDay;
   return Math.round(base * getIndustryModule(state.businessType).seatCapacityMultiplier);
+}
+
+export function getEffectiveSeatCapacity(state: BusinessState): number {
+  const module = getIndustryModule(state.businessType);
+  const seats = getSeatCapacity(state);
+  const takeout = Math.round(getServiceCapacity(state) * module.takeoutShare);
+  return seats + takeout;
 }
 
 export function upgradeSeats(state: BusinessState): { state: BusinessState; upgraded: boolean; reason?: string } {
@@ -4920,7 +4934,7 @@ function runSingleBusinessDay(state: BusinessState, applyCompanyEffects = true):
   const kitchenMinutesCapacity = getKitchenCapacity(workingState);
   let remainingCookMinutes = kitchenMinutesCapacity;
   let kitchenMinutesUsed = 0;
-  let remainingCapacity = Math.min(getServiceCapacity(workingState), getSeatCapacity(workingState));
+  let remainingCapacity = Math.min(getServiceCapacity(workingState), getEffectiveSeatCapacity(workingState));
   let revenue = 0;
   let ingredientCost = 0;
   let baseIngredientCost = 0;
